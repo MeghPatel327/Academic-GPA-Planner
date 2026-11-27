@@ -1,7 +1,14 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { UserData, Subject } from '../types';
-import { calculateSGPA, computeFinalGrade, calculateMarkTotal, getGradePoint } from '../utils/gradeCalc';
+import {
+  calculateSGPA,
+  computeFinalGrade,
+  calculateMarkTotal,
+  getGradePoint,
+  redistributeTargetMarks,
+  isSubjectFinalized,
+} from '../utils/gradeCalc';
 import { generateAcademicAdvice, AIAdviceResult } from '../utils/aiAdvisor';
 
 interface PlanningPageProps {
@@ -11,16 +18,23 @@ interface PlanningPageProps {
 
 export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMarks }) => {
   const activeSemester = userData?.settings?.lastOpenedSubject || '1';
-  const semesters = Object.entries(userData?.semesters || {}).sort(
-    ([a], [b]) => Number(a) - Number(b)
-  );
-
   const semesterData = userData?.semesters?.[activeSemester];
   const subjects: Subject[] = semesterData?.subjects || [];
   const currentSgpa = calculateSGPA(subjects);
 
   // Target SGPA state
   const [targetSgpa, setTargetSgpa] = useState<number>(9.0);
+
+  // Locked subjects set
+  const [lockedIds, setLockedIds] = useState<Set<string>>(() => {
+    const s = new Set<string>();
+    subjects.forEach((subj, idx) => {
+      if (isSubjectFinalized(subj)) {
+        s.add(subj.id || String(idx));
+      }
+    });
+    return s;
+  });
 
   // What-If Simulation marks state: record of subjectId -> simulated end marks
   const [simulatedEndMarks, setSimulatedEndMarks] = useState<Record<string, number>>(() => {
@@ -30,6 +44,40 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
     });
     return init;
   });
+
+  const [distributeStatus, setDistributeStatus] = useState<string | null>(null);
+
+  // Toggle lock
+  const toggleLock = (sId: string) => {
+    setLockedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(sId)) {
+        next.delete(sId);
+      } else {
+        next.add(sId);
+      }
+      return next;
+    });
+  };
+
+  // Run auto redistribution
+  const handleAutoDistribute = () => {
+    const res = redistributeTargetMarks(subjects, targetSgpa, lockedIds);
+    setSimulatedEndMarks((prev) => ({
+      ...prev,
+      ...res.distributedMarks,
+    }));
+
+    if (res.achievable) {
+      setDistributeStatus(`✅ Achievable! Projected SGPA: ${res.predictedSgpa.toFixed(2)}`);
+    } else {
+      setDistributeStatus(
+        `⚠️ Target ${targetSgpa.toFixed(2)} cannot be fully reached with current lock state. Max projected: ${res.predictedSgpa.toFixed(2)}`
+      );
+    }
+
+    setTimeout(() => setDistributeStatus(null), 5000);
+  };
 
   // Calculate simulated SGPA
   const simulatedSubjects: Subject[] = subjects.map((s, idx) => {
@@ -75,18 +123,18 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
       <div>
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-2">
+            <h1 className="text-2xl sm:text-3xl font-extrabold flex items-center gap-2">
               <span>🎯</span> AI Academic & Grade Planner
             </h1>
             <p className="text-secondary text-sm">
-              Target SGPA optimization, what-if exam simulations, and Gemini AI study strategies
+              Target SGPA optimization, greedy mark redistribution, and Gemini AI study strategies
             </p>
           </div>
 
           <button
             onClick={handleGenerateAi}
             disabled={loadingAi || subjects.length === 0}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-semibold shadow-lg shadow-purple-500/30 transition flex items-center gap-2 disabled:opacity-50"
+            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-bold shadow-lg shadow-purple-500/30 transition flex items-center gap-2 disabled:opacity-50 text-xs sm:text-sm"
           >
             {loadingAi ? (
               <>
@@ -109,28 +157,28 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          className="glass-dark rounded-2xl p-6 border border-white/10 shadow-xl flex flex-col justify-between"
+          className="glass-dark rounded-3xl p-6 border shadow-xl flex flex-col justify-between"
         >
           <div>
             <div className="flex justify-between items-center mb-4">
-              <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+              <h2 className="text-lg font-bold flex items-center gap-2">
                 <span>🎯</span> SGPA Target
               </h2>
-              <span className="text-xs px-2.5 py-1 rounded-full bg-purple-500/20 text-purple-300 font-semibold border border-purple-500/30">
+              <span className="text-xs px-2.5 py-1 rounded-full bg-purple-500/20 text-purple-400 font-bold border border-purple-500/30">
                 Sem {activeSemester}
               </span>
             </div>
 
             <p className="text-xs text-secondary mb-4">
-              Set your target SGPA to calculate needed marks and trigger personalized AI advice.
+              Slide to set target SGPA. Click "Auto-Distribute" to calculate required End marks across unlocked courses.
             </p>
 
-            <div className="text-center py-4 bg-white/5 rounded-2xl border border-white/5 mb-4">
-              <span className="text-4xl sm:text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-pink-400">
+            <div className="text-center py-4 bg-black/5 dark:bg-white/5 rounded-2xl border mb-4">
+              <span className="text-4xl sm:text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-purple-500 to-pink-500">
                 {targetSgpa.toFixed(2)}
               </span>
               <span className="block text-xs text-secondary mt-1">
-                Current: <strong className="text-foreground">{currentSgpa.toFixed(2)}</strong>
+                Current: <strong>{currentSgpa.toFixed(2)}</strong>
               </span>
             </div>
 
@@ -149,16 +197,30 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
               <span>7.5</span>
               <span>10.0</span>
             </div>
+
+            <button
+              onClick={handleAutoDistribute}
+              className="mt-5 w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md shadow-purple-600/20 transition flex items-center justify-center gap-1.5"
+            >
+              <span>⚡</span>
+              <span>Auto-Distribute for Target {targetSgpa.toFixed(2)}</span>
+            </button>
+
+            {distributeStatus && (
+              <div className="mt-3 p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/30 text-[11px] text-purple-300">
+                {distributeStatus}
+              </div>
+            )}
           </div>
 
-          <div className="mt-6 pt-4 border-t border-white/10 text-xs text-secondary space-y-1">
+          <div className="mt-6 pt-4 border-t border-black/10 dark:border-white/10 text-xs text-secondary space-y-1">
             <div className="flex justify-between">
               <span>Simulated SGPA:</span>
-              <strong className="text-purple-300">{simulatedSgpa.toFixed(2)}</strong>
+              <strong className="text-purple-400 font-bold">{simulatedSgpa.toFixed(2)}</strong>
             </div>
             <div className="flex justify-between">
               <span>SGPA Difference:</span>
-              <strong className={simulatedSgpa >= targetSgpa ? 'text-green-400' : 'text-yellow-400'}>
+              <strong className={simulatedSgpa >= targetSgpa ? 'text-green-500' : 'text-yellow-500'}>
                 {(simulatedSgpa - targetSgpa >= 0 ? '+' : '') + (simulatedSgpa - targetSgpa).toFixed(2)}
               </strong>
             </div>
@@ -170,22 +232,22 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
-          className="glass-dark rounded-2xl p-6 border border-white/10 shadow-xl lg:col-span-2 flex flex-col justify-between"
+          className="glass-dark rounded-3xl p-6 border shadow-xl lg:col-span-2 flex flex-col justify-between"
         >
           <div>
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
               <div>
-                <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                  <span>🎛️</span> "What-If" Exam Simulator
+                <h2 className="text-lg font-bold flex items-center gap-2">
+                  <span>🎛️</span> "What-If" Exam Simulator & Lock Controls
                 </h2>
                 <p className="text-xs text-secondary">
-                  Drag the sliders to simulate expected End Semester exam marks and preview your projected SGPA.
+                  Toggle 🔒 to freeze known marks. Drag sliders to preview projected grades in real time.
                 </p>
               </div>
 
               <button
                 onClick={handleApplySimulatedMarks}
-                className="px-3 py-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition font-medium whitespace-nowrap"
+                className="px-3 py-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl transition font-bold whitespace-nowrap shadow-sm"
               >
                 Apply to Real Marks
               </button>
@@ -196,29 +258,44 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
                 No subjects found in Semester {activeSemester}. Add subjects in the SGPA page first.
               </div>
             ) : (
-              <div className="space-y-4 max-h-[300px] overflow-y-auto pr-1">
+              <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
                 {subjects.map((s, idx) => {
                   const sId = s.id || String(idx);
                   const endVal = simulatedEndMarks[sId] ?? (parseFloat(s.end) || 0);
                   const simSubj = simulatedSubjects[idx];
                   const grade = simSubj?.grade;
                   const isPract = s.is_practical;
+                  const isLocked = lockedIds.has(sId);
 
                   return (
                     <div
                       key={sId}
-                      className="glass rounded-xl p-3 border border-white/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+                      className="glass rounded-2xl p-3 border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
                     >
-                      <div className="min-w-[140px]">
-                        <p className="text-sm font-semibold text-foreground truncate max-w-[200px]">{s.name}</p>
-                        <p className="text-[11px] text-secondary">
-                          {s.credits} Credits | {isPract ? 'Practical' : 'Theory'}
-                        </p>
+                      {/* Name & Lock */}
+                      <div className="flex items-center gap-2.5 min-w-[150px]">
+                        <button
+                          onClick={() => toggleLock(sId)}
+                          className={`p-1.5 rounded-lg text-xs transition border ${
+                            isLocked
+                              ? 'bg-purple-500/20 text-purple-400 border-purple-500/30'
+                              : 'bg-black/5 dark:bg-white/5 text-secondary border-black/10 dark:border-white/10 hover:text-foreground'
+                          }`}
+                          title={isLocked ? 'Locked (will not be modified by auto-distribution)' : 'Unlocked'}
+                        >
+                          {isLocked ? '🔒' : '🔓'}
+                        </button>
+                        <div>
+                          <p className="text-xs font-bold truncate max-w-[170px]">{s.name}</p>
+                          <p className="text-[10px] text-secondary">
+                            {s.credits} Credits · {isPract ? 'Practical' : 'Theory'}
+                          </p>
+                        </div>
                       </div>
 
                       {/* Slider */}
-                      <div className="flex-1 w-full sm:w-auto flex items-center gap-3">
-                        <span className="text-xs font-mono text-secondary w-8 text-right">
+                      <div className="flex-1 w-full sm:w-auto flex items-center gap-2">
+                        <span className="text-xs font-mono font-bold w-7 text-right">
                           {endVal}
                         </span>
                         <input
@@ -234,15 +311,15 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
                           }
                           className="flex-1 accent-purple-500 cursor-pointer"
                         />
-                        <span className="text-xs font-mono text-secondary w-8">
+                        <span className="text-[10px] font-mono text-secondary w-7">
                           /{s.end_max}
                         </span>
                       </div>
 
                       {/* Grade Badge */}
-                      <div className="flex items-center gap-2 min-w-[70px] justify-end">
+                      <div className="flex items-center gap-2 min-w-[75px] justify-end">
                         <span
-                          className={`text-xs font-bold px-2 py-0.5 rounded ${
+                          className={`text-xs font-black px-2 py-0.5 rounded ${
                             grade === 'O'
                               ? 'bg-emerald-500 text-white'
                               : grade === 'A+'
@@ -258,7 +335,7 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
                         >
                           {grade || '—'}
                         </span>
-                        <span className="text-xs text-purple-300 font-bold">
+                        <span className="text-xs text-purple-400 font-extrabold">
                           {simSubj?.grade_point || 0} pts
                         </span>
                       </div>
@@ -278,21 +355,21 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
-            className="glass-dark rounded-2xl p-6 sm:p-8 border border-purple-500/30 shadow-2xl space-y-6"
+            className="glass-dark rounded-3xl p-6 sm:p-8 border shadow-2xl space-y-6"
           >
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-white/10 pb-4">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-black/10 dark:border-white/10 pb-4">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-xl">✨</span>
-                  <h2 className="text-xl font-bold text-foreground">{aiResult.title}</h2>
+                  <h2 className="text-xl font-bold">{aiResult.title}</h2>
                   <span
                     className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
                       aiResult.source === 'gemini'
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                        : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
+                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        : 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30'
                     }`}
                   >
-                    {aiResult.source === 'gemini' ? 'Gemini 2.5 Flash' : 'Academic Heuristic'}
+                    {aiResult.source === 'gemini' ? 'Gemini AI' : 'Academic Heuristic'}
                   </span>
                 </div>
                 <p className="text-xs text-secondary mt-1">{aiResult.summary}</p>
@@ -300,7 +377,7 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
 
               <button
                 onClick={() => setAiResult(null)}
-                className="text-gray-400 hover:text-white text-xs px-2 py-1 rounded glass"
+                className="text-secondary hover:text-foreground text-xs px-2.5 py-1 rounded-lg glass"
               >
                 Dismiss
               </button>
@@ -309,34 +386,34 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
             {/* High Priority Subjects */}
             {aiResult.highPrioritySubjects.length > 0 && (
               <div>
-                <h3 className="text-sm font-bold text-foreground mb-3 flex items-center gap-1.5">
+                <h3 className="text-sm font-bold mb-3 flex items-center gap-1.5">
                   <span>⚡</span> High Leverage Subjects (Highest GPA Impact)
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {aiResult.highPrioritySubjects.map((item, idx) => (
                     <div
                       key={idx}
-                      className="glass rounded-xl p-4 border border-white/10 space-y-2"
+                      className="glass rounded-2xl p-4 border space-y-2"
                     >
                       <div className="flex justify-between items-start">
                         <div>
-                          <h4 className="font-bold text-foreground text-sm">{item.name}</h4>
-                          <span className="text-xs text-purple-300 font-semibold">
+                          <h4 className="font-bold text-sm">{item.name}</h4>
+                          <span className="text-xs text-purple-400 font-semibold">
                             {item.credits} Credits Course
                           </span>
                         </div>
                         <span
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
                             item.urgency === 'high'
-                              ? 'bg-red-500/20 text-red-300 border border-red-500/30'
-                              : 'bg-yellow-500/20 text-yellow-300 border border-yellow-500/30'
+                              ? 'bg-red-500/20 text-red-400 border border-red-500/30'
+                              : 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30'
                           }`}
                         >
                           {item.urgency} priority
                         </span>
                       </div>
                       <p className="text-xs text-secondary">{item.reason}</p>
-                      <div className="text-xs font-semibold text-emerald-400 pt-1">
+                      <div className="text-xs font-bold text-emerald-500 pt-1">
                         🎯 Recommended End Sem Target: {item.targetEndMarks} marks
                       </div>
                     </div>
@@ -345,30 +422,13 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
               </div>
             )}
 
-            {/* Strategy Highlights */}
-            {aiResult.studyStrategy.length > 0 && (
-              <div>
-                <h3 className="text-sm font-bold text-foreground mb-3 flex items-center gap-1.5">
-                  <span>📋</span> Recommended Action Strategy
-                </h3>
-                <ul className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-secondary">
-                  {aiResult.studyStrategy.map((item, i) => (
-                    <li key={i} className="glass rounded-lg p-3 border border-white/5 flex gap-2">
-                      <span className="text-purple-400 font-bold">•</span>
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
             {/* Full Report Details */}
             {aiResult.fullReport && (
-              <div className="glass rounded-xl p-5 border border-white/5 space-y-2">
+              <div className="glass rounded-2xl p-5 border space-y-2">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-secondary">
                   Detailed Academic Assessment
                 </h3>
-                <div className="text-xs text-gray-300 leading-relaxed whitespace-pre-line font-sans">
+                <div className="text-xs leading-relaxed whitespace-pre-line font-sans">
                   {aiResult.fullReport}
                 </div>
               </div>

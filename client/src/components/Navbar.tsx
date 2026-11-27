@@ -5,7 +5,7 @@ import { Semester } from '../types';
 interface NavbarProps {
   currentTheme: 'dark' | 'light';
   onThemeChange: (theme: 'dark' | 'light') => void;
-  userEmail?: string | null;
+  username?: string | null;
   displayName?: string | null;
   onSignOut: () => void;
   semesters: Record<string, Semester>;
@@ -16,7 +16,7 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   currentTheme,
   onThemeChange,
-  userEmail,
+  username,
   displayName,
   onSignOut,
   semesters,
@@ -36,20 +36,23 @@ export const Navbar: React.FC<NavbarProps> = ({
   ];
 
   return (
-    <nav className="sticky top-0 z-40 backdrop-blur-xl bg-gray-900/80 dark:bg-gray-950/80 border-b border-white/10 text-white">
+    <nav className="sticky top-0 z-40 backdrop-blur-xl border-b transition-colors duration-250 bg-[var(--nav-bg)] border-[var(--nav-border)] text-foreground">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
           {/* Brand */}
-          <div className="flex items-center gap-3 cursor-pointer" onClick={() => navigate('/dashboard')}>
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-500 to-purple-600 flex items-center justify-center text-xl shadow-lg shadow-purple-500/20">
+          <div
+            className="flex items-center gap-3 cursor-pointer"
+            onClick={() => navigate('/dashboard')}
+          >
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-purple-600 via-indigo-600 to-blue-500 flex items-center justify-center text-xl shadow-lg shadow-purple-500/20">
               🎓
             </div>
             <div>
-              <span className="font-bold text-lg tracking-tight bg-gradient-to-r from-white via-gray-200 to-gray-400 bg-clip-text text-transparent">
-                GPA Planner
+              <span className="font-extrabold text-base sm:text-lg tracking-tight">
+                Academic GPA Planner
               </span>
-              <span className="hidden sm:inline-block ml-2 text-xs font-medium px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                PRO
+              <span className="hidden sm:inline-block ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 border border-purple-500/30 uppercase tracking-wider">
+                {currentTheme === 'dark' ? 'Black Dark' : 'White Light'}
               </span>
             </div>
           </div>
@@ -61,10 +64,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                 key={link.to}
                 to={link.to}
                 className={({ isActive }) =>
-                  `px-3 py-2 rounded-lg text-sm font-medium transition flex items-center gap-1.5 ${
+                  `px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                     isActive
-                      ? 'bg-purple-600/30 text-purple-200 border border-purple-500/30 shadow-sm'
-                      : 'text-gray-300 hover:text-white hover:bg-white/5'
+                      ? 'bg-purple-600 text-white shadow-md shadow-purple-600/25'
+                      : 'text-secondary hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5'
                   }`
                 }
               >
@@ -78,17 +81,15 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="hidden sm:flex items-center gap-3">
             {/* Quick Semester Selector */}
             {semesterKeys.length > 0 && (
-              <div className="flex items-center bg-white/5 border border-white/10 rounded-lg p-0.5 text-xs">
+              <div className="flex items-center bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl p-1 text-xs">
                 {semesterKeys.map((semKey) => (
                   <button
                     key={semKey}
-                    onClick={() => {
-                      onSelectSemester(semKey);
-                    }}
-                    className={`px-2.5 py-1 rounded-md transition ${
+                    onClick={() => onSelectSemester(semKey)}
+                    className={`px-2.5 py-1 rounded-lg transition font-bold ${
                       activeSemester === semKey
-                        ? 'bg-purple-600 text-white font-semibold shadow'
-                        : 'text-gray-400 hover:text-white'
+                        ? 'bg-purple-600 text-white shadow'
+                        : 'text-secondary hover:text-foreground'
                     }`}
                   >
                     Sem {semKey}
@@ -97,24 +98,28 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
             )}
 
-            {/* Theme Toggle */}
+            {/* Theme Toggle Button */}
             <button
               onClick={() => onThemeChange(currentTheme === 'dark' ? 'light' : 'dark')}
-              title={`Switch to ${currentTheme === 'dark' ? 'light' : 'dark'} mode`}
-              className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white transition border border-white/10"
+              title={`Switch to ${currentTheme === 'dark' ? 'White Light' : 'Black Dark'} mode`}
+              className="p-2 rounded-xl glass border hover:scale-105 transition flex items-center gap-1.5 text-xs font-semibold"
             >
-              {currentTheme === 'dark' ? '☀️' : '🌙'}
+              <span>{currentTheme === 'dark' ? '☀️' : '🌙'}</span>
+              <span className="hidden lg:inline">{currentTheme === 'dark' ? 'White' : 'Black'}</span>
             </button>
 
             {/* User Pill & Sign Out */}
-            <div className="flex items-center gap-2 pl-2 border-l border-white/10">
-              <span className="text-xs text-gray-300 max-w-[120px] truncate" title={userEmail || displayName || 'User'}>
-                {displayName || (userEmail ? userEmail.split('@')[0] : 'Guest')}
+            <div className="flex items-center gap-2 pl-2 border-l border-black/10 dark:border-white/10">
+              <span
+                className="text-xs font-bold max-w-[120px] truncate"
+                title={username || displayName || 'Student'}
+              >
+                👤 {displayName || username || 'Guest'}
               </span>
               <button
                 onClick={onSignOut}
                 title="Sign out"
-                className="px-2.5 py-1 text-xs rounded-lg bg-red-500/20 text-red-300 hover:bg-red-500/30 border border-red-500/30 transition"
+                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-red-500/10 text-red-500 hover:bg-red-500/20 border border-red-500/20 transition"
               >
                 Logout
               </button>
@@ -125,13 +130,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="flex md:hidden items-center gap-2">
             <button
               onClick={() => onThemeChange(currentTheme === 'dark' ? 'light' : 'dark')}
-              className="p-1.5 rounded-lg bg-white/5 text-sm"
+              className="p-2 rounded-xl glass text-xs"
             >
               {currentTheme === 'dark' ? '☀️' : '🌙'}
             </button>
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300"
+              className="p-2 rounded-xl glass text-secondary hover:text-foreground"
             >
               {mobileMenuOpen ? '✕' : '☰'}
             </button>
@@ -141,15 +146,15 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden px-4 pt-2 pb-4 space-y-1 bg-gray-900 border-b border-white/10">
+        <div className="md:hidden px-4 pt-2 pb-4 space-y-1 bg-[var(--bg-color)] border-b border-[var(--nav-border)]">
           {navLinks.map((link) => (
             <NavLink
               key={link.to}
               to={link.to}
               onClick={() => setMobileMenuOpen(false)}
               className={({ isActive }) =>
-                `block px-3 py-2 rounded-lg text-base font-medium ${
-                  isActive ? 'bg-purple-600/30 text-purple-200' : 'text-gray-300 hover:bg-white/5'
+                `block px-3 py-2 rounded-xl text-sm font-bold ${
+                  isActive ? 'bg-purple-600 text-white' : 'text-secondary hover:bg-black/5 dark:hover:bg-white/5'
                 }`
               }
             >
@@ -157,13 +162,13 @@ export const Navbar: React.FC<NavbarProps> = ({
               {link.label}
             </NavLink>
           ))}
-          <div className="pt-3 border-t border-white/10 flex items-center justify-between">
-            <span className="text-sm text-gray-400">
-              {displayName || (userEmail ? userEmail.split('@')[0] : 'Guest')}
+          <div className="pt-3 border-t border-black/10 dark:border-white/10 flex items-center justify-between">
+            <span className="text-xs font-bold">
+              👤 {displayName || username || 'Guest'}
             </span>
             <button
               onClick={onSignOut}
-              className="px-3 py-1 text-xs bg-red-600 text-white rounded-lg"
+              className="px-3 py-1 text-xs font-semibold bg-red-600 text-white rounded-lg"
             >
               Logout
             </button>

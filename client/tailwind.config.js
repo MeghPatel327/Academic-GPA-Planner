@@ -5,6 +5,9 @@ export default {
   theme: {
     extend: {
       colors: {
+        background: 'var(--bg-color)',
+        foreground: 'var(--text-main)',
+        secondary: 'var(--text-secondary)',
         // Glassmorphism colors
         glass: {
           DEFAULT: 'rgba(255, 255, 255, 0.1)',

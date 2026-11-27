@@ -19,8 +19,8 @@ export function getGradePoint(grade: Grade | 'NA/Ab' | null | undefined): number
  * Matches the Python implementation exactly
  */
 export function getGradeFromMarks(marks: number, totalMarks: number = 100): Grade | 'NA/Ab' | null {
-  if (marks < 0) return 'NA/Ab';
-  const pct = (marks / totalMarks) * 100;
+  if (marks === null || marks === undefined || marks < 0) return 'NA/Ab';
+  const pct = totalMarks > 0 ? (marks / totalMarks) * 100 : 0;
   
   for (const { grade, min, max } of GRADE_SCALE) {
     if (pct >= min && pct <= max) {
@@ -192,33 +192,146 @@ export function calculateCGPA(semesters: { sgpa: number; subjects: Subject[] }[]
 }
 
 /**
- * Get grade risk status for UI coloring
+ * Calculate minimum End mark needed to reach a specific grade point
+ * Matches Python implementation (_plan_min_end_for_grade)
  */
-export function getGradeRiskStatus(grade: Grade | 'NA/Ab' | null | undefined): 'safe' | 'risky' | 'impossible' {
-  if (!grade) return 'impossible';
-  
-  if (['O', 'A+', 'A', 'B+'].includes(grade)) {
-    return 'safe';
-  } else if (['B', 'C', 'P'].includes(grade)) {
-    return 'risky';
+export function getMinEndForGrade(
+  subject: Subject,
+  targetGp: number
+): number | null {
+  const candidates = GRADE_SCALE.filter(g => g.points === targetGp && g.grade !== 'NA/Ab');
+  if (candidates.length === 0) return null;
+
+  const ia = parseFloat(subject.ia) || 0;
+  const mid = subject.is_practical ? 0 : (parseFloat(subject.mid) || 0);
+  const endMax = subject.end_max;
+  const totalMarks = subject.total_marks;
+
+  let bestEnd: number | null = null;
+
+  for (const cand of candidates) {
+    const neededTotal = (cand.min / 100) * totalMarks;
+    let required: number;
+    if (subject.is_practical) {
+      required = neededTotal - ia;
+    } else {
+      required = 2 * (neededTotal - ia - mid);
+    }
+
+    required = Math.max(0, required);
+    if (!subject.is_practical && required < 35) {
+      required = 35;
+    }
+
+    if (required <= endMax) {
+      if (bestEnd === null || required < bestEnd) {
+        bestEnd = required;
+      }
+    }
   }
-  
-  return 'impossible';
+
+  return bestEnd;
 }
 
 /**
- * Get grade color class based on risk status
+ * Port of the Python desktop app's _plan_redistribute algorithm.
+ * Distributes required End semester marks across unlocked subjects to achieve target SGPA.
  */
-export function getGradeColorClass(grade: Grade | 'NA/Ab' | null | undefined): string {
-  const status = getGradeRiskStatus(grade);
-  
-  switch (status) {
-    case 'safe':
-      return 'text-green-500';
-    case 'risky':
-      return 'text-yellow-500';
-    case 'impossible':
-    default:
-      return 'text-red-500';
+export function redistributeTargetMarks(
+  subjects: Subject[],
+  targetSgpa: number,
+  lockedIds: Set<string> = new Set()
+): { distributedMarks: Record<string, number>; achievable: boolean; predictedSgpa: number } {
+  const totalCredits = subjects.reduce((sum, s) => sum + (s.credits || 0), 0);
+  if (totalCredits === 0) {
+    return { distributedMarks: {}, achievable: false, predictedSgpa: 0 };
   }
+
+  const requiredPoints = targetSgpa * totalCredits;
+  const distributedMarks: Record<string, number> = {};
+
+  let lockedPoints = 0;
+  const unlocked: Subject[] = [];
+
+  subjects.forEach((subj, idx) => {
+    const sId = subj.id || String(idx);
+    const isLocked = lockedIds.has(sId) || isSubjectFinalized(subj);
+
+    if (isLocked) {
+      const endVal = parseFloat(subj.end) || 0;
+      distributedMarks[sId] = endVal;
+      const gp = calculateSubjectGradePoint({ ...subj, end: String(endVal) });
+      lockedPoints += gp * (subj.credits || 0);
+    } else {
+      unlocked.push(subj);
+      distributedMarks[sId] = 0;
+    }
+  });
+
+  const remainingPoints = requiredPoints - lockedPoints;
+  if (remainingPoints <= 0) {
+    return {
+      distributedMarks,
+      achievable: true,
+      predictedSgpa: calculateSGPA(subjects.map((s, idx) => ({
+        ...s,
+        end: String(distributedMarks[s.id || String(idx)] || 0),
+      }))),
+    };
+  }
+
+  // Sort unlocked subjects by highest credit first
+  unlocked.sort((a, b) => (b.credits || 0) - (a.credits || 0));
+
+  const assignedGp: Record<string, number> = {};
+  unlocked.forEach((s, idx) => {
+    assignedGp[s.id || String(idx)] = 0;
+  });
+
+  let totalAssigned = 0;
+  let changed = true;
+
+  while (totalAssigned < remainingPoints && changed) {
+    changed = false;
+    for (const s of unlocked) {
+      const sId = s.id || String(unlocked.indexOf(s));
+      if (totalAssigned >= remainingPoints) break;
+
+      const current = assignedGp[sId];
+      let nextGp: number | null = null;
+
+      for (let gp = current + 1; gp <= 10; gp++) {
+        const minEnd = getMinEndForGrade(s, gp);
+        if (minEnd !== null && minEnd <= s.end_max) {
+          nextGp = gp;
+          break;
+        }
+      }
+
+      if (nextGp !== null) {
+        totalAssigned -= current * (s.credits || 0);
+        assignedGp[sId] = nextGp;
+        totalAssigned += nextGp * (s.credits || 0);
+        changed = true;
+      }
+    }
+  }
+
+  const achievable = totalAssigned >= remainingPoints;
+
+  unlocked.forEach((s) => {
+    const sId = s.id || String(unlocked.indexOf(s));
+    const gp = assignedGp[sId];
+    const minEnd = getMinEndForGrade(s, gp);
+    distributedMarks[sId] = Math.max(0, Math.ceil(minEnd || 0));
+  });
+
+  const predictedSubjects = subjects.map((s, idx) => ({
+    ...s,
+    end: String(distributedMarks[s.id || String(idx)] ?? (parseFloat(s.end) || 0)),
+  }));
+
+  const predictedSgpa = calculateSGPA(predictedSubjects);
+
+  return { distributedMarks, achievable, predictedSgpa };
 }
