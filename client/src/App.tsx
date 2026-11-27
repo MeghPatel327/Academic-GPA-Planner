@@ -5,7 +5,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onAuthStateChanged, getRedirectResult, type User } from 'firebase/auth';
 import { auth } from './config/firebase';
 import { useUserData } from './hooks/useUserData';
 import { LoginPage } from './pages/LoginPage';
@@ -34,8 +34,20 @@ function App() {
   };
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setUser(user);
+    getRedirectResult(auth)
+      .then((result) => {
+        if (result?.user) {
+          setUser(result.user);
+        }
+        setLoading(false);
+      })
+      .catch((err) => {
+        console.warn('Redirect auth error:', err);
+        setLoading(false);
+      });
+
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
       setLoading(false);
     });
 
@@ -66,7 +78,10 @@ function App() {
   if (!effectiveUser) {
     return (
       <ThemeProvider theme={theme} onThemeChange={setTheme}>
-        <LoginPage onGuestLogin={handleGuestLogin} />
+        <LoginPage
+          onGuestLogin={handleGuestLogin}
+          onLoginSuccess={(loggedInUser) => setUser(loggedInUser)}
+        />
       </ThemeProvider>
     );
   }
@@ -78,12 +93,14 @@ function App() {
         <div className="min-h-screen bg-background text-foreground transition-colors duration-300">
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/login" element={<Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<DashboardPage userData={userData} />} />
             <Route path="/cgpa" element={<CGPAPage userData={userData} />} />
             <Route path="/sgpa" element={<SGPAOverviewPage userData={userData} />} />
             <Route path="/planning" element={<PlanningPage userData={userData} />} />
             <Route path="/settings" element={<SettingsPage userData={userData} />} />
             <Route path="/subjects/editor" element={<SubjectEditor />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </div>
       </ErrorBoundary>

@@ -4,16 +4,17 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider } from 'firebase/auth';
+import { signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, type User } from 'firebase/auth';
 import { auth } from '../config/firebase';
 import type { UserData } from '../types';
 
 interface LoginPageProps {
   userData?: UserData;
   onGuestLogin?: () => void;
+  onLoginSuccess?: (user: User) => void;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onGuestLogin }) => {
+export const LoginPage: React.FC<LoginPageProps> = ({ onGuestLogin, onLoginSuccess }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,7 +44,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onGuestLogin }) => {
     }
 
     try {
-      await signInWithPopup(auth, provider);
+      const res = await signInWithPopup(auth, provider);
+      if (res?.user && onLoginSuccess) {
+        onLoginSuccess(res.user);
+      }
       // On successful login, the user will be redirected to the dashboard
     } catch (err: any) {
       if (err.code === 'auth/popup-blocked' || err.message?.includes('popup-blocked')) {
