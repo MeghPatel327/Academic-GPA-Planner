@@ -1,0 +1,19 @@
+{
+  "name": "gpa-planner-web",
+  "version": "1.0.0",
+  "description": "Multi-user GPA Calculator with AI assistance",
+  "private": true,
+  "workspaces": [
+    "client",
+    "functions"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev --prefix functions\" \"npm run dev --prefix client\"",
+    "build": "npm run build --prefix functions && npm run build --prefix client",
+    "deploy": "npm run deploy --prefix functions",
+    "lint": "npm run lint --prefix client && npm run lint --prefix functions"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}

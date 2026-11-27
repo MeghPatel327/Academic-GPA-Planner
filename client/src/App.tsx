@@ -1,0 +1,86 @@
+/**
+ * Academic GPA Planner - Main App Component
+ * Professional multi-user web application with glassmorphic UI
+ */
+
+import React, { useEffect, useState } from 'react';
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { auth } from './config/firebase';
+import { useUserData } from './hooks/useUserData';
+import { LoginPage } from './pages/LoginPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { CGPAPage } from './pages/CGPAPage';
+import { SGPAOverviewPage } from './pages/SGPAOverviewPage';
+import { PlanningPage } from './pages/PlanningPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { SubjectEditor } from './pages/SubjectEditor';
+import { LoadingSpinner } from './components/LoadingSpinner';
+import { ThemeProvider } from './components/ThemeProvider';
+import { ErrorBoundary } from './components/ErrorBoundary';
+
+function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const { userData, loading: dataLoading } = useUserData(user?.uid);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setUser(user);
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Set theme based on user preference or system
+  useEffect(() => {
+    const savedTheme = localStorage.getItem('theme') as 'dark' | 'light' | null;
+    if (savedTheme) {
+      setTheme(savedTheme);
+    } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      setTheme('dark');
+    }
+  }, []);
+
+  if (loading || dataLoading) {
+    return (
+      <ThemeProvider theme={theme} onThemeChange={setTheme}>
+        <div className="min-h-screen flex items-center justify-center bg-background">
+          <LoadingSpinner />
+        </div>
+      </ThemeProvider>
+    );
+  }
+
+  // Not authenticated - show login
+  if (!user) {
+    return (
+      <ThemeProvider theme={theme} onThemeChange={setTheme}>
+        <LoginPage />
+      </ThemeProvider>
+    );
+  }
+
+  // Authenticated - show main app
+  return (
+    <ThemeProvider theme={theme} onThemeChange={setTheme}>
+      <ErrorBoundary>
+        <div className="min-h-screen bg-background text-foreground transition-colors duration-300">
+          <Routes>
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/dashboard" element={<DashboardPage userData={userData} />} />
+            <Route path="/cgpa" element={<CGPAPage userData={userData} />} />
+            <Route path="/sgpa" element={<SGPAOverviewPage userData={userData} />} />
+            <Route path="/planning" element={<PlanningPage userData={userData} />} />
+            <Route path="/settings" element={<SettingsPage userData={userData} />} />
+            <Route path="/subjects/editor" element={<SubjectEditor />} />
+          </Routes>
+        </div>
+      </ErrorBoundary>
+    </ThemeProvider>
+  );
+}
+
+export default App;
