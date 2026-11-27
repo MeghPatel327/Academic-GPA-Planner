@@ -4,8 +4,10 @@
   "main": "src/index.ts",
   "scripts": {
     "dev": "firebase emulators:start --only functions",
+    "build": "tsc -p tsconfig.json",
     "deploy": "firebase deploy --only functions",
-    "lint": "eslint src --ext .ts,.js"
+    "lint": "eslint src --ext .ts,.js",
+    "watch": "tsc -p tsconfig.json --watch"
   },
   "dependencies": {
     "firebase-admin": "^12.1.0",
