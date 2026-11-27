@@ -143,7 +143,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ userData }) => {
             <p className="text-sm text-secondary">Customize your experience</p>
           </div>
         </Link>
-      </div>
+      </motion.div>
 
       {/* Recent Activity / Semesters List */}
       <motion.div
