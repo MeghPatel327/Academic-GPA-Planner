@@ -6,8 +6,8 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { calculateSGPA, computeFinalGrade, calculateMarkTotal, getGradePoint, Grade } from '../utils/gradeCalc';
-import type { UserData, Subject } from '../types';
+import { calculateSGPA, computeFinalGrade, calculateMarkTotal, getGradePoint } from '../utils/gradeCalc';
+import type { UserData, Subject, Grade } from '../types';
 
 interface SGPAOverviewPageProps {
   userData?: UserData;

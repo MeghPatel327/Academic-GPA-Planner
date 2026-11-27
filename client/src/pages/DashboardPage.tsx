@@ -184,7 +184,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ userData }) => {
                     onClick={() => {
                       // Update current semester
                       const newSettings = {
-                        ...userData.settings,
+                        ...userData?.settings,
                         lastOpenedSubject: semId
                       };
                       localStorage.setItem('user-settings', JSON.stringify(newSettings));

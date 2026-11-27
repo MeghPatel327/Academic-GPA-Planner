@@ -5,7 +5,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { onAuthStateChanged, User } from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from './config/firebase';
 import { useUserData } from './hooks/useUserData';
 import { LoginPage } from './pages/LoginPage';

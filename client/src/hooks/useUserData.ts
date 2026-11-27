@@ -38,7 +38,7 @@ export function useUserData(userId: string | null | undefined) {
 
     const unsubscribe = onSnapshot(
       userDocRef,
-      (doc) => {
+      (doc: any) => {
         if (doc.exists()) {
           const data = doc.data() as Omit<UserData, 'uid'>;
           setUserData({
@@ -66,7 +66,7 @@ export function useUserData(userId: string | null | undefined) {
         }
         setLoading(false);
       },
-      (error) => {
+      (error: any) => {
         console.error('Error fetching user data:', error);
         setError(error.message);
         setLoading(false);

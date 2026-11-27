@@ -26,5 +26,5 @@ export default defineConfig({
       NEXT_PUBLIC_FIREBASE_PROJECT_ID: JSON.stringify(process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'demo-project'),
     },
   },
-  envPrefix: 'NEXT_PUBLIC_',
+  envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
 });
