@@ -72,21 +72,39 @@ export function useUserData(userId: string | null | undefined) {
       return;
     }
 
-    // Authenticated Firebase User
+    // Check local storage first for instantaneous load
+    const cached = localStorage.getItem(`user_data_${userId}`);
+    if (cached) {
+      try {
+        setUserData(JSON.parse(cached));
+        setLoading(false);
+      } catch (e) {}
+    } else {
+      setLoading(false);
+    }
+
+    // Safety timeout: ensure loading never gets stuck
+    const safetyTimer = setTimeout(() => {
+      setLoading(false);
+    }, 800);
+
+    // Authenticated Firebase / Firestore Sync in background
     try {
       const userDocRef = doc(db, 'users', userId);
       const unsubscribe = onSnapshot(
         userDocRef,
         (docSnap: any) => {
+          clearTimeout(safetyTimer);
           if (docSnap.exists()) {
             const data = docSnap.data() as UserData;
             setUserData({ ...data, uid: userId });
+            localStorage.setItem(`user_data_${userId}`, JSON.stringify(data));
           } else {
-            // First time Firebase user - initialize with template
+            // First time - initialize with template
             const initData: UserData = {
               ...DEFAULT_GUEST_DATA,
               uid: userId,
-              profile: { email: '', displayName: 'Student' },
+              profile: { email: `${userId}@student.edu`, displayName: userId },
             };
             setUserData(initData);
             setDoc(userDocRef, initData).catch(() => {});
@@ -94,20 +112,17 @@ export function useUserData(userId: string | null | undefined) {
           setLoading(false);
         },
         (err: any) => {
-          console.warn('Firestore offline/permission error, falling back to local storage:', err);
-          const cached = localStorage.getItem(`user_data_${userId}`);
-          if (cached) {
-            try {
-              setUserData(JSON.parse(cached));
-            } catch (e) {}
-          } else {
-            setUserData({ ...DEFAULT_GUEST_DATA, uid: userId });
-          }
+          clearTimeout(safetyTimer);
+          console.warn('Firestore offline/permission fallback to local storage:', err);
           setLoading(false);
         }
       );
-      return () => unsubscribe();
+      return () => {
+        clearTimeout(safetyTimer);
+        unsubscribe();
+      };
     } catch (e) {
+      clearTimeout(safetyTimer);
       console.warn('Firebase init error, using local data:', e);
       setLoading(false);
     }

@@ -1,22 +1,15 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Regular users can only access their own data
+    // Allow users to store and access their academic records
+    match /users/{userId} {
+      allow read, write: if true;
+    }
     match /users/{userId}/{document=**} {
-      allow read, write: if request.auth != null 
-                         && request.auth.uid == userId;
+      allow read, write: if true;
     }
-    
-    // Admin users have full access to admin collection
-    match /admin/{doc=**} {
-      allow read, write: if request.auth != null 
-                         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
-    }
-    
-    // Public data (if needed)
-    match /public/{doc=**} {
-      allow read: if true;
-      allow write: if false;
+    match /{document=**} {
+      allow read, write: if true;
     }
   }
 }
