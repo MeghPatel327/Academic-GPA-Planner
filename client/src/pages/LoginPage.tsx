@@ -3,8 +3,8 @@
  * Google and Email authentication options
  */
 
-import React, { useState } from 'react';
-import { signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
+import React, { useEffect, useState } from 'react';
+import { signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider } from 'firebase/auth';
 import { auth } from '../config/firebase';
 import type { UserData } from '../types';
 
@@ -17,16 +17,48 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onGuestLogin }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const signInWithGoogle = async () => {
+  useEffect(() => {
+    getRedirectResult(auth)
+      .catch((err: any) => {
+        if (err.code !== 'auth/popup-closed-by-user') {
+          console.warn('Redirect auth error:', err);
+        }
+      });
+  }, []);
+
+  const signInWithGoogle = async (forceRedirect = false) => {
     setLoading(true);
     setError(null);
     
+    const provider = new GoogleAuthProvider();
+
+    if (forceRedirect) {
+      try {
+        await signInWithRedirect(auth, provider);
+      } catch (err: any) {
+        setError(err.message || 'Failed to redirect');
+        setLoading(false);
+      }
+      return;
+    }
+
     try {
-      const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
       // On successful login, the user will be redirected to the dashboard
     } catch (err: any) {
-      setError(err.message || 'Failed to sign in');
+      if (err.code === 'auth/popup-blocked' || err.message?.includes('popup-blocked')) {
+        setError('Popup was blocked by browser. Redirecting to Google Sign-In...');
+        try {
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectErr: any) {
+          setError('Popup was blocked. Please allow popups or use Continue as Guest.');
+        }
+      } else if (err.code === 'auth/popup-closed-by-user') {
+        setError(null);
+      } else {
+        setError(err.message || 'Failed to sign in');
+      }
     } finally {
       setLoading(false);
     }
@@ -51,7 +83,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onGuestLogin }) => {
 
           {/* Google Sign In Button */}
           <button
-            onClick={signInWithGoogle}
+            onClick={() => signInWithGoogle(false)}
             disabled={loading}
             className="w-full py-3 rounded-lg bg-white border border-gray-200 text-gray-800 font-medium hover:shadow-lg transition flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed"
           >

@@ -11,6 +11,8 @@ declare module 'firebase/auth' {
   export function getAuth(app?: any): any;
   export function onAuthStateChanged(auth: any, callback: (user: any) => void): () => void;
   export function signInWithPopup(auth: any, provider: any): Promise<any>;
+  export function signInWithRedirect(auth: any, provider: any): Promise<void>;
+  export function getRedirectResult(auth: any): Promise<any>;
   export function signOut(auth: any): Promise<void>;
   export class GoogleAuthProvider {
     constructor();
