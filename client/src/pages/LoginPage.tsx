@@ -10,9 +10,10 @@ import type { UserData } from '../types';
 
 interface LoginPageProps {
   userData?: UserData;
+  onGuestLogin?: () => void;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = () => {
+export const LoginPage: React.FC<LoginPageProps> = ({ onGuestLogin }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -22,7 +23,7 @@ export const LoginPage: React.FC<LoginPageProps> = () => {
     
     try {
       const provider = new GoogleAuthProvider();
-      await signInWithPopup(auth);
+      await signInWithPopup(auth, provider);
       // On successful login, the user will be redirected to the dashboard
     } catch (err: any) {
       setError(err.message || 'Failed to sign in');
@@ -85,8 +86,12 @@ export const LoginPage: React.FC<LoginPageProps> = () => {
           {/* Guest Mode Button */}
           <button
             onClick={() => {
-              // Set demo user
-              alert('Guest mode - demo user would be set here');
+              if (onGuestLogin) {
+                onGuestLogin();
+              } else {
+                localStorage.setItem('guest_mode', 'true');
+                window.location.reload();
+              }
             }}
             disabled={loading}
             className="w-full py-3 rounded-lg bg-gray-100 border border-gray-200 text-gray-700 font-medium hover:shadow transition"

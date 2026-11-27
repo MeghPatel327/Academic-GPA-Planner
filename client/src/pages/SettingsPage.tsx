@@ -96,6 +96,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ userData }) => {
               Export Data
             </button>
           </div>
+
+          <div className="flex justify-between items-center pt-4 border-t border-gray-200 dark:border-gray-700">
+            <div>
+              <p className="font-medium text-foreground">Sign Out</p>
+              <p className="text-sm text-secondary">Sign out of your session</p>
+            </div>
+            <button
+              onClick={() => {
+                localStorage.removeItem('guest_mode');
+                window.location.reload();
+              }}
+              className="px-4 py-2 text-sm bg-red-600 text-white rounded-lg hover:opacity-90 transition"
+            >
+              Sign Out
+            </button>
+          </div>
         </div>
       </motion.div>
     </div>

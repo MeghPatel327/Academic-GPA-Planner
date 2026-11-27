@@ -21,9 +21,17 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [isGuest, setIsGuest] = useState(() => localStorage.getItem('guest_mode') === 'true');
   const [loading, setLoading] = useState(true);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const { userData, loading: dataLoading } = useUserData(user?.uid);
+
+  const effectiveUser = user || (isGuest ? ({ uid: 'guest-user', email: 'guest@student.edu', displayName: 'Guest Student' } as User) : null);
+  const { userData, loading: dataLoading } = useUserData(effectiveUser?.uid);
+
+  const handleGuestLogin = () => {
+    localStorage.setItem('guest_mode', 'true');
+    setIsGuest(true);
+  };
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -55,10 +63,10 @@ function App() {
   }
 
   // Not authenticated - show login
-  if (!user) {
+  if (!effectiveUser) {
     return (
       <ThemeProvider theme={theme} onThemeChange={setTheme}>
-        <LoginPage />
+        <LoginPage onGuestLogin={handleGuestLogin} />
       </ThemeProvider>
     );
   }
