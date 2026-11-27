@@ -1,6 +1,7 @@
 # Dependencies
 node_modules/
 *.lock
+package-lock.json
 
 # Build output
 dist/
