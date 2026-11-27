@@ -23,6 +23,7 @@ declare module 'firebase/firestore' {
   export function getFirestore(app?: any): any;
   export function doc(db: any, ...pathSegments: string[]): any;
   export function getDoc(ref: any): Promise<any>;
+  export function setDoc(ref: any, data: any, options?: any): Promise<void>;
   export function onSnapshot(ref: any, callback: (doc: any) => void, onError?: (error: any) => void): () => void;
   export namespace FirebaseFirestore {
     export interface Timestamp {

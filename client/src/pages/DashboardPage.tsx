@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { calculateCGPA } from '../utils/gradeCalc';
 import type { UserData } from '../types';
@@ -14,7 +14,8 @@ interface DashboardPageProps {
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ userData }) => {
-  const semesters = Object.entries(userData?.semesters || {});
+  const navigate = useNavigate();
+  const semesters = Object.entries(userData?.semesters || {}).sort(([a], [b]) => Number(a) - Number(b));
   const cgpa = calculateCGPA(semesters.map(([_, s]) => ({ sgpa: s.sgpa, subjects: s.subjects || [] })));
   const currentSemesterId = userData?.settings?.lastOpenedSubject || '1';
   
@@ -182,13 +183,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ userData }) => {
                     exit={{ opacity: 0 }}
                     transition={{ delay: index * 0.05 }}
                     onClick={() => {
-                      // Update current semester
-                      const newSettings = {
-                        ...userData?.settings,
-                        lastOpenedSubject: semId
-                      };
-                      localStorage.setItem('user-settings', JSON.stringify(newSettings));
-                      window.location.reload();
+                      if (userData?.settings) {
+                        userData.settings.lastOpenedSubject = semId;
+                      }
+                      navigate('/sgpa');
                     }}
                     className={`p-4 rounded-lg cursor-pointer transition ${
                       isActive ? 'bg-primary/10 border border-primary/20' : 'bg-white/5 hover:bg-white/10'
