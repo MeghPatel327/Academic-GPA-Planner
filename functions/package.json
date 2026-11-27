@@ -13,9 +13,6 @@
     "node-fetch": "^3.3.2"
   },
   "devDependencies": {
-    "@types/firebase-admin": "^12.0.0",
-    "@types/firebase-functions": "^4.0.0",
-    "@types/node": "^20.0.0",
     "typescript": "^5.2.0"
   },
   "engines": {
