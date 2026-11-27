@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, type User } from 'firebase/auth';
 import { auth } from '../config/firebase';
 import type { UserData } from '../types';
@@ -15,6 +16,7 @@ interface LoginPageProps {
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onGuestLogin, onLoginSuccess }) => {
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,7 +50,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onGuestLogin, onLoginSucce
       if (res?.user && onLoginSuccess) {
         onLoginSuccess(res.user);
       }
-      // On successful login, the user will be redirected to the dashboard
+      navigate('/dashboard', { replace: true });
     } catch (err: any) {
       if (err.code === 'auth/popup-blocked' || err.message?.includes('popup-blocked')) {
         setError('Popup was blocked by browser. Redirecting to Google Sign-In...');
@@ -126,8 +128,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onGuestLogin, onLoginSucce
                 onGuestLogin();
               } else {
                 localStorage.setItem('guest_mode', 'true');
-                window.location.reload();
               }
+              navigate('/dashboard', { replace: true });
             }}
             disabled={loading}
             className="w-full py-3 rounded-lg bg-gray-100 border border-gray-200 text-gray-700 font-medium hover:shadow transition"
