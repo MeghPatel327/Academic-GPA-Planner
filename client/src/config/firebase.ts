@@ -34,6 +34,9 @@ const firebaseConfig = {
   projectId: import.meta.env.VITE_NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
              import.meta.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
              'demo-project',
+  databaseURL: import.meta.env.VITE_NEXT_PUBLIC_FIREBASE_DATABASE_URL ||
+               import.meta.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL ||
+               'https://academic-gpa-planner-default-rtdb.firebaseio.com',
   storageBucket: import.meta.env.VITE_NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
                  import.meta.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
                  'demo-project.appspot.com',

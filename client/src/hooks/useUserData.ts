@@ -114,8 +114,14 @@ export function useUserData(userId: string | null | undefined) {
         setLoading(false);
       },
       (error: any) => {
-        console.error('Error fetching user data:', error);
+        console.error('Error fetching user data from Firestore:', error);
         setError(error.message);
+        const cached = localStorage.getItem(`user_data_${userId}`);
+        if (cached) {
+          try {
+            setUserData(JSON.parse(cached));
+          } catch (e) {}
+        }
         setLoading(false);
       }
     );
