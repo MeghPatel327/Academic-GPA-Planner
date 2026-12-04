@@ -23,6 +23,7 @@ interface NavbarProps {
   onSemesterChange: (sem: string) => void;
   onLogout: () => void;
   saving?: boolean;
+  syncOffline?: boolean;
 }
 
 const NAV_ITEMS = [
@@ -39,6 +40,7 @@ export function Navbar({
   onSemesterChange,
   onLogout,
   saving = false,
+  syncOffline = false,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -111,6 +113,11 @@ export function Navbar({
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
                 <span>Saving</span>
+              </>
+            ) : syncOffline ? (
+              <>
+                <CloudOff className="w-3.5 h-3.5 text-rose-400" />
+                <span>Offline</span>
               </>
             ) : (
               <>

@@ -1,5 +1,4 @@
-import { ref, get, set } from 'firebase/database';
-import { rtdb, isFirebaseConfigured, sanitizeFirebaseKey, withTimeout } from '../config/firebase';
+import { isFirebaseConfigured, sanitizeFirebaseKey, rtdbGet, rtdbSet } from '../config/firebase';
 import { UserProfile } from '../types';
 
 const SESSION_KEY = 'academic_planner_session';
@@ -55,20 +54,22 @@ export async function loginWithUsername(usernameInput: string, passwordInput: st
 
   if (isFirebaseConfigured) {
     try {
-      const userRef = ref(rtdb, `users/${safeKey}`);
-      const snap = await withTimeout(get(userRef), 3500, 'User lookup');
+      const remoteUser = await rtdbGet<{
+        passwordHash?: string;
+        displayName?: string;
+        createdAt?: string;
+      }>(`users/${safeKey}`);
 
-      if (snap.exists()) {
-        const data = snap.val() as { passwordHash?: string; displayName?: string; createdAt?: string };
-        if (data.passwordHash !== passwordHash) {
+      if (remoteUser) {
+        if (remoteUser.passwordHash !== passwordHash) {
           throw new Error('Incorrect password');
         }
-        const createdAt = data.createdAt || new Date().toISOString();
+        const createdAt = remoteUser.createdAt || new Date().toISOString();
         saveLocalUser(username, passwordHash, createdAt);
         const profile: UserProfile = {
           uid: safeKey,
           username,
-          displayName: data.displayName || username,
+          displayName: remoteUser.displayName || username,
           isGuest: false,
           createdAt,
         };
@@ -76,16 +77,12 @@ export async function loginWithUsername(usernameInput: string, passwordInput: st
         return profile;
       } else {
         const createdAt = new Date().toISOString();
-        await withTimeout(
-          set(userRef, {
-            username,
-            displayName: username,
-            passwordHash,
-            createdAt,
-          }),
-          3500,
-          'User registration'
-        );
+        await rtdbSet(`users/${safeKey}`, {
+          username,
+          displayName: username,
+          passwordHash,
+          createdAt,
+        });
         saveLocalUser(username, passwordHash, createdAt);
         const newProfile: UserProfile = {
           uid: safeKey,

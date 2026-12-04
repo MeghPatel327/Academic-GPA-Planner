@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ref, get, set } from 'firebase/database';
-import { rtdb, isFirebaseConfigured, sanitizeFirebaseKey, withTimeout } from '../config/firebase';
+import { isFirebaseConfigured, sanitizeFirebaseKey, rtdbGet, rtdbSet } from '../config/firebase';
 import { AppStateData, UserProfile, Subject, SemesterData } from '../types';
 import { calculateSGPA } from '../utils/gradeCalc';
 
@@ -77,9 +76,6 @@ const INITIAL_DATA: AppStateData = {
   },
 };
 
-/**
- * RTDB strips null values and empty arrays, so normalize loaded data cleanly.
- */
 function normalizeAppData(raw: Partial<AppStateData> | null | undefined): AppStateData {
   const semesters: Record<string, SemesterData> = {};
   for (let i = 1; i <= 8; i++) {
@@ -122,9 +118,10 @@ export function useUserData(user: UserProfile | null) {
     Boolean(user && !user.isGuest && isFirebaseConfigured && !cachedInitial)
   );
   const [saving, setSaving] = useState<boolean>(false);
+  const [syncOffline, setSyncOffline] = useState<boolean>(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync with Firebase RTDB on mount or user change
+  // Sync with Firebase RTDB REST API on mount or user change
   useEffect(() => {
     if (!user || user.isGuest || !isFirebaseConfigured) {
       setLoading(false);
@@ -136,18 +133,20 @@ export function useUserData(user: UserProfile | null) {
 
     async function loadRemoteData() {
       try {
-        const userDataRef = ref(rtdb, `userdata/${safeUid}`);
-        const snap = await withTimeout(get(userDataRef), 3500, 'Load user data');
-        if (snap.exists() && isMounted) {
-          const normalized = normalizeAppData(snap.val() as Partial<AppStateData>);
+        const remote = await rtdbGet<Partial<AppStateData>>(`userdata/${safeUid}`);
+        if (remote && isMounted) {
+          const normalized = normalizeAppData(remote);
           setData(normalized);
           localStorage.setItem(`academic_data_${user!.uid}`, JSON.stringify(normalized));
+          setSyncOffline(false);
         } else if (isMounted) {
           const seedData = getCachedUserData(user!.uid) || INITIAL_DATA;
-          await withTimeout(set(userDataRef, seedData), 3500, 'Init user data');
+          await rtdbSet(`userdata/${safeUid}`, seedData);
+          setSyncOffline(false);
         }
       } catch (err) {
         console.warn('RTDB load failed, using cached/initial data:', err);
+        if (isMounted) setSyncOffline(true);
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -160,7 +159,7 @@ export function useUserData(user: UserProfile | null) {
     };
   }, [user]);
 
-  // Local immediate save + debounced Firebase RTDB sync
+  // Local immediate save + debounced Firebase RTDB REST sync
   const persistData = useCallback(
     (nextData: AppStateData) => {
       if (!user) return;
@@ -176,10 +175,11 @@ export function useUserData(user: UserProfile | null) {
       setSaving(true);
       debounceTimerRef.current = setTimeout(async () => {
         try {
-          const userDataRef = ref(rtdb, `userdata/${safeUid}`);
-          await withTimeout(set(userDataRef, nextData), 3500, 'Save user data');
+          await rtdbSet(`userdata/${safeUid}`, nextData);
+          setSyncOffline(false);
         } catch (err) {
           console.warn('Auto-save to RTDB failed (saved locally):', err);
+          setSyncOffline(true);
         } finally {
           setSaving(false);
         }
@@ -292,6 +292,7 @@ export function useUserData(user: UserProfile | null) {
     data,
     loading,
     saving,
+    syncOffline,
     updateSemesterSGPA,
     updateSemesterSubjects,
     updateSubjectMarks,
