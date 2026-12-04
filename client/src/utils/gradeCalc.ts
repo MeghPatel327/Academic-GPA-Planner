@@ -20,9 +20,9 @@ export function getGradePoint(grade: string): number {
 
 export function getGradeFromMarks(marks: number | null, totalMarks: number = 100): string {
   if (marks === null || isNaN(marks)) return 'F';
-  const pct = totalMarks > 0 ? (marks / totalMarks) * 100 : 0;
+  const pct = totalMarks > 0 ? Math.ceil((marks / totalMarks) * 100) : 0;
   for (const item of GRADE_SCALE) {
-    if (pct >= item.min && pct <= item.max) {
+    if (pct >= item.min) {
       return item.grade;
     }
   }
@@ -43,9 +43,9 @@ export function computeGradeWithEndRule(
     return 'F';
   }
   if (totalMarksMax <= 0) return 'F';
-  const pct = (totalMarksObtained / totalMarksMax) * 100;
+  const pct = Math.ceil((totalMarksObtained / totalMarksMax) * 100);
   for (const item of GRADE_SCALE) {
-    if (pct >= item.min && pct <= item.max) {
+    if (pct >= item.min) {
       return item.grade;
     }
   }
