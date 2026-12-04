@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { db } from '../config/firebase';
+import { db, isFirebaseConfigured, withTimeout } from '../config/firebase';
 import { AppStateData, UserProfile, Subject } from '../types';
 import { calculateSGPA } from '../utils/gradeCalc';
 
@@ -101,24 +101,29 @@ const INITIAL_DATA: AppStateData = {
   },
 };
 
+function getCachedUserData(uid: string): AppStateData | null {
+  try {
+    const cached = localStorage.getItem(`academic_data_${uid}`);
+    return cached ? (JSON.parse(cached) as AppStateData) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function useUserData(user: UserProfile | null) {
-  const [data, setData] = useState<AppStateData>(() => {
-    if (!user) return INITIAL_DATA;
-    try {
-      const cached = localStorage.getItem(`academic_data_${user.uid}`);
-      return cached ? JSON.parse(cached) : INITIAL_DATA;
-    } catch {
-      return INITIAL_DATA;
-    }
-  });
+  const cachedInitial = user ? getCachedUserData(user.uid) : null;
 
-  const [loading, setLoading] = useState<boolean>(true);
+  const [data, setData] = useState<AppStateData>(() => cachedInitial || INITIAL_DATA);
+  // Render immediately if we have local cache, guest mode, or unconfigured Firebase
+  const [loading, setLoading] = useState<boolean>(
+    Boolean(user && !user.isGuest && isFirebaseConfigured && !cachedInitial)
+  );
   const [saving, setSaving] = useState<boolean>(false);
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync with Firestore on mount or user change
+  // Sync with Firestore on mount or user change (never blocks cached UI)
   useEffect(() => {
-    if (!user) {
+    if (!user || user.isGuest || !isFirebaseConfigured) {
       setLoading(false);
       return;
     }
@@ -126,24 +131,21 @@ export function useUserData(user: UserProfile | null) {
     let isMounted = true;
 
     async function loadRemoteData() {
-      if (user?.isGuest) {
-        setLoading(false);
-        return;
-      }
-
       try {
         const userDocRef = doc(db, 'userdata', user!.uid);
-        const snap = await getDoc(userDocRef);
+        const snap = await withTimeout(getDoc(userDocRef), 2500, 'Load user data');
         if (snap.exists() && isMounted) {
           const remoteData = snap.data() as AppStateData;
           setData(remoteData);
           localStorage.setItem(`academic_data_${user!.uid}`, JSON.stringify(remoteData));
         } else if (isMounted) {
-          // Initialize remote data
-          await setDoc(userDocRef, INITIAL_DATA);
+          // Initialize remote data in background
+          withTimeout(setDoc(userDocRef, INITIAL_DATA), 2500, 'Init user data').catch((e) =>
+            console.warn('Background init failed:', e)
+          );
         }
       } catch (err) {
-        console.warn('Failed to load from Firestore, using cached/initial data', err);
+        console.warn('Firestore load slow/unavailable, using cached/initial data:', err);
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -156,14 +158,13 @@ export function useUserData(user: UserProfile | null) {
     };
   }, [user]);
 
-  // Debounced auto-save (500ms debounce like Python desktop app)
+  // Local immediate save + debounced Firestore sync with timeout guard
   const persistData = useCallback(
     (nextData: AppStateData) => {
       if (!user) return;
-      // Local immediate cache
       localStorage.setItem(`academic_data_${user.uid}`, JSON.stringify(nextData));
 
-      if (user.isGuest) return;
+      if (user.isGuest || !isFirebaseConfigured) return;
 
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
@@ -173,9 +174,9 @@ export function useUserData(user: UserProfile | null) {
       debounceTimerRef.current = setTimeout(async () => {
         try {
           const userDocRef = doc(db, 'userdata', user.uid);
-          await setDoc(userDocRef, nextData);
+          await withTimeout(setDoc(userDocRef, nextData), 3000, 'Save user data');
         } catch (err) {
-          console.warn('Auto-save to Firestore failed', err);
+          console.warn('Auto-save to Firestore slow/failed (saved locally):', err);
         } finally {
           setSaving(false);
         }
@@ -208,7 +209,6 @@ export function useUserData(user: UserProfile | null) {
   const updateSemesterSubjects = useCallback(
     (semKey: string, subjects: Subject[]) => {
       setData((prev) => {
-        // Auto-calculate new SGPA from subjects
         const calc = calculateSGPA(subjects);
         const updated = {
           ...prev,
