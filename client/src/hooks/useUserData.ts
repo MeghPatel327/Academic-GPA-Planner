@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { db, isFirebaseConfigured, withTimeout } from '../config/firebase';
-import { AppStateData, UserProfile, Subject } from '../types';
+import { ref, get, set } from 'firebase/database';
+import { rtdb, isFirebaseConfigured, sanitizeFirebaseKey, withTimeout } from '../config/firebase';
+import { AppStateData, UserProfile, Subject, SemesterData } from '../types';
 import { calculateSGPA } from '../utils/gradeCalc';
 
 const DEFAULT_SUBJECTS: Subject[] = [
@@ -61,38 +61,14 @@ const DEFAULT_SUBJECTS: Subject[] = [
 
 const INITIAL_DATA: AppStateData = {
   semesters: {
-    '1': {
-      sgpa: 9.15,
-      subjects: DEFAULT_SUBJECTS,
-    },
-    '2': {
-      sgpa: 8.8,
-      subjects: [],
-    },
-    '3': {
-      sgpa: null,
-      subjects: [],
-    },
-    '4': {
-      sgpa: null,
-      subjects: [],
-    },
-    '5': {
-      sgpa: null,
-      subjects: [],
-    },
-    '6': {
-      sgpa: null,
-      subjects: [],
-    },
-    '7': {
-      sgpa: null,
-      subjects: [],
-    },
-    '8': {
-      sgpa: null,
-      subjects: [],
-    },
+    '1': { sgpa: 9.15, subjects: DEFAULT_SUBJECTS },
+    '2': { sgpa: 8.8, subjects: [] },
+    '3': { sgpa: null, subjects: [] },
+    '4': { sgpa: null, subjects: [] },
+    '5': { sgpa: null, subjects: [] },
+    '6': { sgpa: null, subjects: [] },
+    '7': { sgpa: null, subjects: [] },
+    '8': { sgpa: null, subjects: [] },
   },
   settings: {
     appearance_mode: 'Dark',
@@ -101,10 +77,38 @@ const INITIAL_DATA: AppStateData = {
   },
 };
 
+/**
+ * RTDB strips null values and empty arrays, so normalize loaded data cleanly.
+ */
+function normalizeAppData(raw: Partial<AppStateData> | null | undefined): AppStateData {
+  const semesters: Record<string, SemesterData> = {};
+  for (let i = 1; i <= 8; i++) {
+    const key = String(i);
+    const src = raw?.semesters?.[key];
+    const subjectsList = Array.isArray(src?.subjects)
+      ? src.subjects
+      : src?.subjects
+      ? (Object.values(src.subjects) as Subject[])
+      : [];
+    semesters[key] = {
+      sgpa: src?.sgpa ?? null,
+      subjects: subjectsList,
+    };
+  }
+
+  return {
+    semesters,
+    settings: {
+      ...INITIAL_DATA.settings,
+      ...(raw?.settings || {}),
+    },
+  };
+}
+
 function getCachedUserData(uid: string): AppStateData | null {
   try {
     const cached = localStorage.getItem(`academic_data_${uid}`);
-    return cached ? (JSON.parse(cached) as AppStateData) : null;
+    return cached ? normalizeAppData(JSON.parse(cached)) : null;
   } catch {
     return null;
   }
@@ -114,14 +118,13 @@ export function useUserData(user: UserProfile | null) {
   const cachedInitial = user ? getCachedUserData(user.uid) : null;
 
   const [data, setData] = useState<AppStateData>(() => cachedInitial || INITIAL_DATA);
-  // Render immediately if we have local cache, guest mode, or unconfigured Firebase
   const [loading, setLoading] = useState<boolean>(
     Boolean(user && !user.isGuest && isFirebaseConfigured && !cachedInitial)
   );
   const [saving, setSaving] = useState<boolean>(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync with Firestore on mount or user change (never blocks cached UI)
+  // Sync with Firebase RTDB on mount or user change
   useEffect(() => {
     if (!user || user.isGuest || !isFirebaseConfigured) {
       setLoading(false);
@@ -129,23 +132,22 @@ export function useUserData(user: UserProfile | null) {
     }
 
     let isMounted = true;
+    const safeUid = sanitizeFirebaseKey(user.uid);
 
     async function loadRemoteData() {
       try {
-        const userDocRef = doc(db, 'userdata', user!.uid);
-        const snap = await withTimeout(getDoc(userDocRef), 2500, 'Load user data');
+        const userDataRef = ref(rtdb, `userdata/${safeUid}`);
+        const snap = await withTimeout(get(userDataRef), 3500, 'Load user data');
         if (snap.exists() && isMounted) {
-          const remoteData = snap.data() as AppStateData;
-          setData(remoteData);
-          localStorage.setItem(`academic_data_${user!.uid}`, JSON.stringify(remoteData));
+          const normalized = normalizeAppData(snap.val() as Partial<AppStateData>);
+          setData(normalized);
+          localStorage.setItem(`academic_data_${user!.uid}`, JSON.stringify(normalized));
         } else if (isMounted) {
-          // Initialize remote data in background
-          withTimeout(setDoc(userDocRef, INITIAL_DATA), 2500, 'Init user data').catch((e) =>
-            console.warn('Background init failed:', e)
-          );
+          const seedData = getCachedUserData(user!.uid) || INITIAL_DATA;
+          await withTimeout(set(userDataRef, seedData), 3500, 'Init user data');
         }
       } catch (err) {
-        console.warn('Firestore load slow/unavailable, using cached/initial data:', err);
+        console.warn('RTDB load failed, using cached/initial data:', err);
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -158,7 +160,7 @@ export function useUserData(user: UserProfile | null) {
     };
   }, [user]);
 
-  // Local immediate save + debounced Firestore sync with timeout guard
+  // Local immediate save + debounced Firebase RTDB sync
   const persistData = useCallback(
     (nextData: AppStateData) => {
       if (!user) return;
@@ -170,17 +172,18 @@ export function useUserData(user: UserProfile | null) {
         clearTimeout(debounceTimerRef.current);
       }
 
+      const safeUid = sanitizeFirebaseKey(user.uid);
       setSaving(true);
       debounceTimerRef.current = setTimeout(async () => {
         try {
-          const userDocRef = doc(db, 'userdata', user.uid);
-          await withTimeout(setDoc(userDocRef, nextData), 3000, 'Save user data');
+          const userDataRef = ref(rtdb, `userdata/${safeUid}`);
+          await withTimeout(set(userDataRef, nextData), 3500, 'Save user data');
         } catch (err) {
-          console.warn('Auto-save to Firestore slow/failed (saved locally):', err);
+          console.warn('Auto-save to RTDB failed (saved locally):', err);
         } finally {
           setSaving(false);
         }
-      }, 500);
+      }, 400);
     },
     [user]
   );

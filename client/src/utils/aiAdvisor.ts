@@ -1,147 +1,156 @@
 import { AppStateData, Subject } from '../types';
 import { computeSubjectGrade, calculateSGPA, calculateCGPA } from './gradeCalc';
 
-const GEMINI_BASE_URL = import.meta.env.VITE_GEMINI_BASE_URL || import.meta.env.GEMINI_BASE_URL || 'https://gemini-web2api-clone.vercel.app/v1';
-const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.GEMINI_API_KEY || 'anything';
+const GEMINI_BASE_URL =
+  import.meta.env.VITE_GEMINI_BASE_URL ||
+  import.meta.env.GEMINI_BASE_URL ||
+  'https://gemini-web2api-clone.vercel.app/v1';
+const GEMINI_API_KEY =
+  import.meta.env.VITE_GEMINI_API_KEY ||
+  import.meta.env.GEMINI_API_KEY ||
+  'anything';
 
-export interface AIRecommendationRequest {
+const DEFAULT_MODEL = 'gemini-3.7-flash';
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  isFallback?: boolean;
+}
+
+export interface AIChatRequest {
   userData: AppStateData;
   activeSemester: string;
   targetSGPA?: number;
-  targetCGPA?: number;
-  customPrompt?: string;
+  history: ChatMessage[];
+  userMessage: string;
 }
 
-export interface AIRecommendationResponse {
-  summary: string;
-  actionItems: string[];
-  weakAreas: string[];
-  strategyTips: string[];
-}
-
-export async function fetchAIAdvice(request: AIRecommendationRequest): Promise<AIRecommendationResponse> {
-  const { userData, activeSemester, targetSGPA, targetCGPA, customPrompt } = request;
-
-  // Prepare context summary
+function buildAcademicContext(
+  userData: AppStateData,
+  activeSemester: string,
+  targetSGPA?: number
+): string {
   const activeSemData = userData.semesters[activeSemester];
   const activeSubjects: Subject[] = activeSemData?.subjects || [];
   const semSGPA = calculateSGPA(activeSubjects);
   const overallCGPA = calculateCGPA(userData.semesters);
 
-  const subjectBreakdown = activeSubjects.map((s) => {
-    const calc = computeSubjectGrade(s);
-    return `- ${s.name} (${s.is_practical ? 'Practical' : 'Theory'}, ${s.credits} Credits): IA=${s.ia || 0}/${s.ia_max}, Mid=${s.is_practical ? 'N/A' : s.mid || 0}/${s.mid_max}, End=${s.end || 0}/${s.end_max} -> Current Grade: ${calc.grade} (Total: ${calc.total.toFixed(1)}/${s.total_marks})`;
-  }).join('\n');
+  const semesterSummary = Object.entries(userData.semesters)
+    .filter(([, s]) => s && (s.sgpa !== null && s.sgpa !== undefined))
+    .map(([k, s]) => `Sem ${k}: ${s.sgpa}`)
+    .join(', ');
 
-  const systemPrompt = `You are an expert Academic Advisor & GPA Strategist for college engineering and university students.
-Your university grading rules:
-1. Scale: O (80-100, 10 GP), A+ (70-79, 9 GP), A (60-69, 8 GP), B+ (55-59, 7 GP), B (50-54, 6 GP), C (45-49, 5 GP), P (40-44, 4 GP), F (0-39, 0 GP).
-2. CRITICAL THEORY RULE: For theory subjects, End-sem exam must be >= 35 out of 100, otherwise student automatically fails (F) regardless of total marks!
-3. Practical subjects: IA + End. Theory: IA + Mid + (End / 2). Total = 100.
-High credit subjects impact SGPA drastically. Give practical, high-impact tactical advice to maximize their SGPA/CGPA.`;
+  const subjectBreakdown = activeSubjects
+    .map((s) => {
+      const calc = computeSubjectGrade(s);
+      return `- ${s.name} (${s.is_practical ? 'Practical' : 'Theory'}, ${s.credits} cr): IA=${s.ia || 0}/${s.ia_max}, Mid=${s.is_practical ? 'N/A' : `${s.mid || 0}/${s.mid_max}`}, End=${s.end || 0}/${s.end_max} -> Total=${calc.total.toFixed(1)}/${s.total_marks}, Grade=${calc.grade}`;
+    })
+    .join('\n');
 
-  const userQuery = `Current Academic Profile:
-- Active Semester: Semester ${activeSemester}
-- Semester SGPA: ${semSGPA.sgpa !== null ? semSGPA.sgpa : 'In Progress'} (Credits: ${semSGPA.totalCredits})
-- Overall CGPA: ${overallCGPA.cgpa !== null ? overallCGPA.cgpa : 'Not available'}
-${targetSGPA ? `- Target SGPA for Semester: ${targetSGPA}` : ''}
-${targetCGPA ? `- Target Cumulative CGPA: ${targetCGPA}` : ''}
+  return `You are a concise, helpful Academic Advisor & GPA Strategist chatbot.
+University Grading Rules:
+- Scale: O (80-100, 10 GP), A+ (70-79, 9 GP), A (60-69, 8 GP), B+ (55-59, 7 GP), B (50-54, 6 GP), C (45-49, 5 GP), P (40-44, 4 GP), F (0-39, 0 GP). Round-up applies on percentage.
+- Theory rule: End-sem exam must be >= 35/100 or automatic F regardless of total. Formula: IA + Mid + End/2.
+- Practical formula: IA + End.
 
-Subject Details for Semester ${activeSemester}:
-${subjectBreakdown || 'No subjects registered yet.'}
+Student Profile:
+- Overall CGPA: ${overallCGPA.cgpa !== null ? overallCGPA.cgpa.toFixed(2) : 'N/A'} (${overallCGPA.totalCredits} cr across ${overallCGPA.countedSemesters} sems)
+- Recorded Semesters: ${semesterSummary || 'None'}
+- Active Semester: Sem ${activeSemester} (SGPA: ${semSGPA.sgpa !== null ? semSGPA.sgpa.toFixed(2) : 'In progress'}, ${semSGPA.totalCredits} cr)
+- Target CGPA: ${userData.settings?.target_cgpa ?? 'Not set'}${targetSGPA ? ` | Target SGPA: ${targetSGPA}` : ''}
 
-${customPrompt ? `Student's specific question: "${customPrompt}"` : 'Please provide strategic advice on maximizing my GPA.'}
+Sem ${activeSemester} Subjects:
+${subjectBreakdown || 'No subjects added yet.'}
 
-Respond in strict valid JSON format with keys:
-{
-  "summary": "1-2 concise summary sentences outlining status and feasibility",
-  "actionItems": ["specific step 1", "specific step 2", "specific step 3"],
-  "weakAreas": ["risk factor or subject that needs urgent attention"],
-  "strategyTips": ["tactical study/scoring advice, highlighting End >= 35 rule where applicable"]
-}`;
+Answer the student's question directly, using their actual numbers above. Keep responses clear, practical, and concise.`;
+}
+
+async function callCompletions(
+  apiKey: string,
+  messages: Array<{ role: string; content: string }>
+): Promise<Response> {
+  return fetch(`${GEMINI_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: DEFAULT_MODEL,
+      messages,
+      temperature: 0.7,
+    }),
+  });
+}
+
+export async function sendAdvisorChat(request: AIChatRequest): Promise<{ content: string; isFallback: boolean }> {
+  const { userData, activeSemester, targetSGPA, history, userMessage } = request;
+  const systemPrompt = buildAcademicContext(userData, activeSemester, targetSGPA);
+
+  const recentHistory = history.slice(-10).map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    ...recentHistory,
+    { role: 'user', content: userMessage },
+  ];
 
   try {
-    const response = await fetch(`${GEMINI_BASE_URL}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${GEMINI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: 'gemini-1.5-flash',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userQuery },
-        ],
-        temperature: 0.7,
-        response_format: { type: 'json_object' },
-      }),
-    });
+    let response = await callCompletions(GEMINI_API_KEY, messages);
+    if (response.status === 401 && GEMINI_API_KEY !== 'anything') {
+      response = await callCompletions('anything', messages);
+    }
 
     if (!response.ok) {
-      throw new Error(`Gemini API returned status ${response.status}`);
+      throw new Error(`Gemini API returned ${response.status}`);
     }
 
     const data = await response.json();
-    const content = data.choices?.[0]?.message?.content || '{}';
-
-    try {
-      // Parse JSON from code fences if present
-      const cleanJson = content.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
-      const parsed = JSON.parse(cleanJson);
-      return {
-        summary: parsed.summary || 'Recommendations generated based on your academic marks.',
-        actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems : ['Focus on high-credit subjects.'],
-        weakAreas: Array.isArray(parsed.weakAreas) ? parsed.weakAreas : ['Subjects below 50% current marks.'],
-        strategyTips: Array.isArray(parsed.strategyTips) ? parsed.strategyTips : ['Ensure End exams are >= 35 marks.'],
-      };
-    } catch {
-      return {
-        summary: content.slice(0, 200),
-        actionItems: ['Review your End exam requirements.'],
-        weakAreas: ['Theory subjects with pending End exams.'],
-        strategyTips: ['Keep End-semester score above 35 to prevent failing.'],
-      };
+    const reply = data?.choices?.[0]?.message?.content?.trim();
+    if (!reply) {
+      throw new Error('Empty response from Gemini API');
     }
-  } catch (err: unknown) {
-    console.warn('AI Advisor call failed, using intelligent offline fallback', err);
-    return generateOfflineAdvice(activeSubjects, targetSGPA);
+
+    return { content: reply, isFallback: false };
+  } catch (err) {
+    console.warn('AI chat request failed, using offline fallback:', err);
+    return {
+      content: buildOfflineReply(userData, activeSemester, userMessage),
+      isFallback: true,
+    };
   }
 }
 
-export function generateOfflineAdvice(subjects: Subject[], targetSGPA?: number): AIRecommendationResponse {
-  const weak: string[] = [];
-  const actions: string[] = [];
-  const tips: string[] = [];
+function buildOfflineReply(userData: AppStateData, activeSemester: string, userMessage: string): string {
+  const subjects = userData.semesters[activeSemester]?.subjects || [];
+  const { cgpa, countedSemesters } = calculateCGPA(userData.semesters);
+  const { sgpa } = calculateSGPA(subjects);
 
-  for (const s of subjects) {
+  const atRisk = subjects.filter((s) => {
     const calc = computeSubjectGrade(s);
-    if (!s.is_practical) {
-      const endVal = parseFloat(String(s.end || '0')) || 0;
-      if (s.end !== '' && endVal < 35) {
-        weak.push(`Critical: ${s.name} has End mark ${endVal} < 35 (Immediate Fail Rule).`);
-      }
-    }
-    if (calc.points < 6 && (Number(s.credits) || 0) >= 3) {
-      weak.push(`${s.name} (${s.credits} Credits) is currently at Grade ${calc.grade}.`);
-      actions.push(`Target higher End score in ${s.name} to salvage grade points.`);
-    }
+    const endNum = parseFloat(String(s.end || ''));
+    return calc.points < 7 || (!s.is_practical && s.end !== '' && endNum < 35);
+  });
+
+  const lines = [
+    `Offline mode (AI server unreachable). Here's a quick analysis for "${userMessage}":`,
+    `• Current CGPA: ${cgpa !== null ? cgpa.toFixed(2) : '--'} (${countedSemesters} semesters) | Sem ${activeSemester} SGPA: ${sgpa !== null ? sgpa.toFixed(2) : '--'}.`,
+  ];
+
+  if (atRisk.length > 0) {
+    lines.push(
+      `• Watchlist subjects: ${atRisk.map((s) => `${s.name} (${computeSubjectGrade(s).grade})`).join(', ')}.`
+    );
+  } else if (subjects.length > 0) {
+    lines.push(`• All ${subjects.length} subjects in Sem ${activeSemester} are in good standing.`);
   }
 
-  if (actions.length === 0) {
-    actions.push('Maintain consistent internal assessment (IA) scores across all subjects.');
-    actions.push('Prioritize 4-credit subjects during exam preparation.');
-  }
-
-  tips.push('Theory subjects require at least 35/100 in the End-Sem exam to pass.');
-  if (targetSGPA) {
-    tips.push(`To reach SGPA ${targetSGPA}, focus first on subjects where IA and Mid scores are already high.`);
-  }
-
-  return {
-    summary: 'Strategic academic breakdown calculated from your current score distribution.',
-    actionItems: actions,
-    weakAreas: weak.length > 0 ? weak : ['None detected - steady performance!'],
-    strategyTips: tips,
-  };
+  lines.push('• Focus on high-credit Theory subjects and ensure End-Sem scores stay >= 35/100.');
+  return lines.join('\n');
 }

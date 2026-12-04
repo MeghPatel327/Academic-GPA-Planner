@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Target,
   Sparkles,
@@ -9,6 +9,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Send,
+  Trash2,
+  Bot,
+  User,
 } from 'lucide-react';
 import { AppStateData, Subject } from '../types';
 import {
@@ -18,13 +21,32 @@ import {
   computeSubjectGrade,
   gradePointForEnd,
   redistributeSGPATarget,
+  calculateCGPA,
 } from '../utils/gradeCalc';
-import { fetchAIAdvice, AIRecommendationResponse } from '../utils/aiAdvisor';
+import { sendAdvisorChat, ChatMessage } from '../utils/aiAdvisor';
 import { cn } from '../utils/cn';
 
 interface PlanningPageProps {
   data: AppStateData;
   activeSemester: string;
+}
+
+const CHAT_STORAGE_KEY = 'academic_ai_chat_history_v1';
+const MAX_CHAT_HISTORY = 20;
+
+const QUICK_PROMPTS = [
+  'How can I maximize my SGPA this semester?',
+  'Which subjects need urgent attention?',
+  'How can I raise my CGPA in the next 2 semesters?',
+];
+
+function loadChatHistory(): ChatMessage[] {
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as ChatMessage[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function PlanningPage({ data, activeSemester }: PlanningPageProps) {
@@ -250,26 +272,65 @@ export function PlanningPage({ data, activeSemester }: PlanningPageProps) {
     runDistribution(nextState, targetVal);
   };
 
-  // --- Gemini AI Advisor State ---
-  const [customPrompt, setCustomPrompt] = useState('');
+  // --- Gemini AI Chatbot State ---
+  const [chatInput, setChatInput] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
-  const [aiResult, setAiResult] = useState<AIRecommendationResponse | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => loadChatHistory());
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const { cgpa } = calculateCGPA(data.semesters);
 
-  const handleAskAI = async () => {
+  useEffect(() => {
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-MAX_CHAT_HISTORY)));
+  }, [messages]);
+
+  useEffect(() => {
+    if (activeTab === 'ai') {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, aiLoading, activeTab]);
+
+  const handleSendMessage = async (textOverride?: string) => {
+    const text = (textOverride ?? chatInput).trim();
+    if (!text || aiLoading) return;
+
+    const userMsg: ChatMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      content: text,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    const nextHistory = [...messages, userMsg].slice(-MAX_CHAT_HISTORY);
+    setMessages(nextHistory);
+    if (!textOverride) setChatInput('');
     setAiLoading(true);
+
     try {
       const targetVal = parseFloat(targetSGPAInput);
-      const res = await fetchAIAdvice({
+      const reply = await sendAdvisorChat({
         userData: data,
         activeSemester,
         targetSGPA: !isNaN(targetVal) ? targetVal : undefined,
-        targetCGPA: data.settings?.target_cgpa,
-        customPrompt: customPrompt.trim() || undefined,
+        history: nextHistory,
+        userMessage: text,
       });
-      setAiResult(res);
+
+      const botMsg: ChatMessage = {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        content: reply.content,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        isFallback: reply.isFallback,
+      };
+      setMessages((prev) => [...prev, botMsg].slice(-MAX_CHAT_HISTORY));
     } finally {
       setAiLoading(false);
     }
+  };
+
+  const handleClearChat = () => {
+    setMessages([]);
+    localStorage.removeItem(CHAT_STORAGE_KEY);
   };
 
   return (
@@ -579,93 +640,144 @@ export function PlanningPage({ data, activeSemester }: PlanningPageProps) {
         </div>
       )}
 
-      {/* Tab 3: Gemini AI Advisor */}
+      {/* Tab 3: Gemini AI Chatbot */}
       {activeTab === 'ai' && (
-        <div className="glass-card p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <h2 className="font-bold text-base flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-cyan-400" />
-                Gemini Academic Advisor
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Analyzes your Semester {activeSemester} marks, credit weights, and End ≥ 35 rules.
-              </p>
+        <div className="glass-card flex flex-col h-[620px] max-h-[75vh] overflow-hidden">
+          {/* Chat Header */}
+          <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-purple-600 to-cyan-500 flex items-center justify-center text-white">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-bold text-sm">Gemini Academic Advisor</h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Context: Sem {activeSemester} ({subjects.length} subjects) • CGPA{' '}
+                  {cgpa !== null ? cgpa.toFixed(2) : '--'}
+                </p>
+              </div>
             </div>
+
+            {messages.length > 0 && (
+              <button
+                onClick={handleClearChat}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                title="Clear local chat history"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Clear
+              </button>
+            )}
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-3">
+          {/* Messages Area */}
+          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+            {messages.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center space-y-4 py-8">
+                <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400">
+                  <Bot className="w-6 h-6" />
+                </div>
+                <div className="space-y-1 max-w-md">
+                  <h3 className="font-semibold text-sm">Ask anything about your grades</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    I have your Semester {activeSemester} marks, credit weights, and CGPA loaded.
+                  </p>
+                </div>
+                <div className="flex flex-wrap justify-center gap-2 max-w-lg">
+                  {QUICK_PROMPTS.map((q) => (
+                    <button
+                      key={q}
+                      onClick={() => handleSendMessage(q)}
+                      className="glass-panel px-3 py-1.5 text-xs font-medium hover:border-cyan-500/50 transition-colors"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              messages.map((m) => (
+                <div
+                  key={m.id}
+                  className={cn(
+                    'flex items-start gap-2.5',
+                    m.role === 'user' ? 'justify-end' : 'justify-start'
+                  )}
+                >
+                  {m.role === 'assistant' && (
+                    <div className="w-7 h-7 rounded-lg bg-cyan-500/15 text-cyan-400 flex items-center justify-center shrink-0 mt-0.5">
+                      <Bot className="w-4 h-4" />
+                    </div>
+                  )}
+
+                  <div
+                    className={cn(
+                      'max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap',
+                      m.role === 'user'
+                        ? 'bg-gradient-to-r from-purple-600 to-cyan-600 text-white rounded-br-sm'
+                        : 'glass-panel rounded-bl-sm'
+                    )}
+                  >
+                    <div>{m.content}</div>
+                    <div
+                      className={cn(
+                        'text-[10px] mt-1 flex items-center gap-2',
+                        m.role === 'user' ? 'text-white/70 justify-end' : 'text-slate-400'
+                      )}
+                    >
+                      <span>{m.timestamp}</span>
+                      {m.isFallback && <span className="text-amber-400">• Offline fallback</span>}
+                    </div>
+                  </div>
+
+                  {m.role === 'user' && (
+                    <div className="w-7 h-7 rounded-lg bg-purple-500/20 text-purple-400 flex items-center justify-center shrink-0 mt-0.5">
+                      <User className="w-4 h-4" />
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+
+            {aiLoading && (
+              <div className="flex items-start gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-cyan-500/15 text-cyan-400 flex items-center justify-center shrink-0">
+                  <Bot className="w-4 h-4" />
+                </div>
+                <div className="glass-panel px-4 py-2.5 rounded-2xl rounded-bl-sm inline-flex items-center gap-2 text-xs text-slate-400">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                  Thinking...
+                </div>
+              </div>
+            )}
+
+            <div ref={chatEndRef} />
+          </div>
+
+          {/* Input Bar */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSendMessage();
+            }}
+            className="p-3.5 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center gap-2.5"
+          >
             <input
               type="text"
-              value={customPrompt}
-              onChange={(e) => setCustomPrompt(e.target.value)}
-              placeholder="Optional: Ask a specific question (e.g., How can I hit 9.0 SGPA?)"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="Ask about your CGPA, target SGPA, or study strategy..."
               className="flex-1 glass-input"
             />
             <button
-              onClick={handleAskAI}
-              disabled={aiLoading}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-cyan-600 hover:from-purple-500 hover:to-cyan-500 text-white text-sm font-semibold shadow-md shadow-purple-500/20 disabled:opacity-60 transition-all"
+              type="submit"
+              disabled={!chatInput.trim() || aiLoading}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-cyan-600 hover:from-purple-500 hover:to-cyan-500 text-white text-sm font-semibold shadow-md shadow-purple-500/20 disabled:opacity-50 transition-all"
             >
-              {aiLoading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Analyzing...
-                </>
-              ) : (
-                <>
-                  <Send className="w-4 h-4" />
-                  Get AI Strategy
-                </>
-              )}
+              <Send className="w-4 h-4" />
+              <span className="hidden sm:inline">Send</span>
             </button>
-          </div>
-
-          {aiResult && (
-            <div className="space-y-4 pt-2">
-              <div className="glass-panel p-4">
-                <div className="text-xs font-semibold uppercase tracking-wider text-cyan-400 mb-1">
-                  Executive Summary
-                </div>
-                <p className="text-sm leading-relaxed">{aiResult.summary}</p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="glass-panel p-4 space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                    Action Items
-                  </div>
-                  <ul className="text-xs space-y-1.5 list-disc pl-4 text-slate-600 dark:text-slate-300">
-                    {aiResult.actionItems.map((item, i) => (
-                      <li key={i}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="glass-panel p-4 space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-rose-400">
-                    Risk / Weak Areas
-                  </div>
-                  <ul className="text-xs space-y-1.5 list-disc pl-4 text-slate-600 dark:text-slate-300">
-                    {aiResult.weakAreas.map((item, i) => (
-                      <li key={i}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="glass-panel p-4 space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-purple-400">
-                    Strategy Tips
-                  </div>
-                  <ul className="text-xs space-y-1.5 list-disc pl-4 text-slate-600 dark:text-slate-300">
-                    {aiResult.strategyTips.map((item, i) => (
-                      <li key={i}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            </div>
-          )}
+          </form>
         </div>
       )}
     </div>

@@ -1,5 +1,5 @@
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { db, isFirebaseConfigured, withTimeout } from '../config/firebase';
+import { ref, get, set } from 'firebase/database';
+import { rtdb, isFirebaseConfigured, sanitizeFirebaseKey, withTimeout } from '../config/firebase';
 import { UserProfile } from '../types';
 
 const SESSION_KEY = 'academic_planner_session';
@@ -49,39 +49,24 @@ export async function loginWithUsername(usernameInput: string, passwordInput: st
   if (!username) throw new Error('Username cannot be empty');
   if (!passwordInput) throw new Error('Password cannot be empty');
 
+  const safeKey = sanitizeFirebaseKey(username);
   const passwordHash = await hashPassword(passwordInput);
   const localUsers = getLocalUsers();
 
-  // Fast-path: if already verified locally, sign in immediately and sync in background
-  if (localUsers[username]) {
-    if (localUsers[username].passwordHash !== passwordHash) {
-      throw new Error('Incorrect password');
-    }
-    const profile: UserProfile = {
-      uid: username,
-      username,
-      displayName: username,
-      isGuest: false,
-      createdAt: localUsers[username].createdAt,
-    };
-    setSession(profile);
-    return profile;
-  }
-
   if (isFirebaseConfigured) {
     try {
-      const userRef = doc(db, 'users', username);
-      const snap = await withTimeout(getDoc(userRef), 2500, 'User lookup');
+      const userRef = ref(rtdb, `users/${safeKey}`);
+      const snap = await withTimeout(get(userRef), 3500, 'User lookup');
 
       if (snap.exists()) {
-        const data = snap.data();
+        const data = snap.val() as { passwordHash?: string; displayName?: string; createdAt?: string };
         if (data.passwordHash !== passwordHash) {
           throw new Error('Incorrect password');
         }
         const createdAt = data.createdAt || new Date().toISOString();
         saveLocalUser(username, passwordHash, createdAt);
         const profile: UserProfile = {
-          uid: username,
+          uid: safeKey,
           username,
           displayName: data.displayName || username,
           isGuest: false,
@@ -91,26 +76,24 @@ export async function loginWithUsername(usernameInput: string, passwordInput: st
         return profile;
       } else {
         const createdAt = new Date().toISOString();
-        saveLocalUser(username, passwordHash, createdAt);
-        const newProfile: UserProfile = {
-          uid: username,
-          username,
-          displayName: username,
-          isGuest: false,
-          createdAt,
-        };
-        // Persist to Firestore with timeout guard (do not block login if slow)
-        withTimeout(
-          setDoc(userRef, {
+        await withTimeout(
+          set(userRef, {
             username,
             displayName: username,
             passwordHash,
             createdAt,
           }),
-          2500,
+          3500,
           'User registration'
-        ).catch((err) => console.warn('Background user registration sync failed:', err));
-
+        );
+        saveLocalUser(username, passwordHash, createdAt);
+        const newProfile: UserProfile = {
+          uid: safeKey,
+          username,
+          displayName: username,
+          isGuest: false,
+          createdAt,
+        };
         setSession(newProfile);
         return newProfile;
       }
@@ -118,19 +101,25 @@ export async function loginWithUsername(usernameInput: string, passwordInput: st
       if (err instanceof Error && err.message === 'Incorrect password') {
         throw err;
       }
-      console.warn('Firestore auth slow/unavailable, using local fallback:', err);
+      console.warn('Firebase RTDB auth failed, falling back to local storage:', err);
     }
   }
 
-  // Local fallback registration
-  const createdAt = new Date().toISOString();
-  saveLocalUser(username, passwordHash, createdAt);
+  // Offline / local fallback
+  if (localUsers[username]) {
+    if (localUsers[username].passwordHash !== passwordHash) {
+      throw new Error('Incorrect password');
+    }
+  } else {
+    saveLocalUser(username, passwordHash, new Date().toISOString());
+  }
+
   const profile: UserProfile = {
-    uid: username,
+    uid: safeKey,
     username,
     displayName: username,
     isGuest: false,
-    createdAt,
+    createdAt: localUsers[username]?.createdAt || new Date().toISOString(),
   };
   setSession(profile);
   return profile;
