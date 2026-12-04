@@ -1,343 +1,467 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import type { UserData, Subject } from '../types';
+import { useState, useEffect, useMemo } from 'react';
 import {
-  calculateSGPA,
-  computeFinalGrade,
-  calculateMarkTotal,
-  getGradePoint,
-  redistributeTargetMarks,
+  Target,
+  Sparkles,
+  Lock,
+  Unlock,
+  Calculator,
+  Loader2,
+  AlertTriangle,
+  CheckCircle2,
+  Send,
+} from 'lucide-react';
+import { AppStateData, Subject } from '../types';
+import {
+  GRADE_SCALE,
+  GRADE_NAMES,
   isSubjectFinalized,
+  computeSubjectGrade,
+  gradePointForEnd,
+  redistributeSGPATarget,
 } from '../utils/gradeCalc';
-import { generateAcademicAdvice, AIAdviceResult } from '../utils/aiAdvisor';
+import { fetchAIAdvice, AIRecommendationResponse } from '../utils/aiAdvisor';
+import { cn } from '../utils/cn';
 
 interface PlanningPageProps {
-  userData?: UserData;
-  onUpdateMarks?: (semId: string, subjectId: string, field: 'ia' | 'mid' | 'end', val: string) => void;
+  data: AppStateData;
+  activeSemester: string;
 }
 
-export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMarks }) => {
-  const activeSemester = userData?.settings?.lastOpenedSubject || '1';
-  const semesterData = userData?.semesters?.[activeSemester];
-  const subjects: Subject[] = semesterData?.subjects || [];
-  const currentSgpa = calculateSGPA(subjects);
+export function PlanningPage({ data, activeSemester }: PlanningPageProps) {
+  const [activeTab, setActiveTab] = useState<'subject' | 'sgpa' | 'ai'>('sgpa');
+  const subjects = useMemo(
+    () => data.semesters[activeSemester]?.subjects || [],
+    [data.semesters, activeSemester]
+  );
 
-  // Target SGPA state
-  const [targetSgpa, setTargetSgpa] = useState<number>(9.0);
+  // --- Subject Grade Predictor State ---
+  const [selectedSubjId, setSelectedSubjId] = useState<string>('');
+  const [predIA, setPredIA] = useState<string>('');
+  const [predMid, setPredMid] = useState<string>('');
+  const [predEnd, setPredEnd] = useState<string>('');
+  const [targetGrade, setTargetGrade] = useState<string>('O');
 
-  // Locked subjects set
-  const [lockedIds, setLockedIds] = useState<Set<string>>(() => {
-    const s = new Set<string>();
-    subjects.forEach((subj, idx) => {
-      if (isSubjectFinalized(subj)) {
-        s.add(subj.id || String(idx));
-      }
-    });
-    return s;
-  });
-
-  // What-If Simulation marks state: record of subjectId -> simulated end marks
-  const [simulatedEndMarks, setSimulatedEndMarks] = useState<Record<string, number>>(() => {
-    const init: Record<string, number> = {};
-    subjects.forEach((s, idx) => {
-      init[s.id || String(idx)] = parseFloat(s.end) || 35;
-    });
-    return init;
-  });
-
-  const [distributeStatus, setDistributeStatus] = useState<string | null>(null);
-
-  // Toggle lock
-  const toggleLock = (sId: string) => {
-    setLockedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(sId)) {
-        next.delete(sId);
-      } else {
-        next.add(sId);
-      }
-      return next;
-    });
-  };
-
-  // Run auto redistribution
-  const handleAutoDistribute = () => {
-    const res = redistributeTargetMarks(subjects, targetSgpa, lockedIds);
-    setSimulatedEndMarks((prev) => ({
-      ...prev,
-      ...res.distributedMarks,
-    }));
-
-    if (res.achievable) {
-      setDistributeStatus(`✅ Achievable! Projected SGPA: ${res.predictedSgpa.toFixed(2)}`);
+  useEffect(() => {
+    if (subjects.length > 0) {
+      const first = subjects.find((s) => s.id === selectedSubjId) || subjects[0];
+      setSelectedSubjId(first.id);
+      setPredIA(String(first.ia ?? ''));
+      setPredMid(String(first.mid ?? ''));
+      setPredEnd(String(first.end ?? ''));
     } else {
-      setDistributeStatus(
-        `⚠️ Target ${targetSgpa.toFixed(2)} cannot be fully reached with current lock state. Max projected: ${res.predictedSgpa.toFixed(2)}`
-      );
+      setSelectedSubjId('');
     }
+  }, [subjects, selectedSubjId]);
 
-    setTimeout(() => setDistributeStatus(null), 5000);
+  const selectedSubj: Subject | undefined = subjects.find((s) => s.id === selectedSubjId);
+
+  const handleSelectSubject = (id: string) => {
+    setSelectedSubjId(id);
+    const s = subjects.find((x) => x.id === id);
+    if (s) {
+      setPredIA(String(s.ia ?? ''));
+      setPredMid(String(s.mid ?? ''));
+      setPredEnd(String(s.end ?? ''));
+    }
   };
 
-  // Calculate simulated SGPA
-  const simulatedSubjects: Subject[] = subjects.map((s, idx) => {
-    const sId = s.id || String(idx);
-    const endSim = simulatedEndMarks[sId] ?? (parseFloat(s.end) || 0);
-    const simSubj: Subject = {
-      ...s,
-      end: String(endSim),
+  const subjectPrediction = useMemo(() => {
+    if (!selectedSubj) return null;
+    const isPrac = selectedSubj.is_practical;
+    const totalMax = selectedSubj.total_marks || 100;
+    const endMax = selectedSubj.end_max || (isPrac ? 50 : 100);
+    const iaMax = selectedSubj.ia_max || (isPrac ? 50 : 25);
+    const midMax = selectedSubj.mid_max || 25;
+
+    const ia = predIA.trim() !== '' ? parseFloat(predIA) : null;
+    const mid = !isPrac && predMid.trim() !== '' ? parseFloat(predMid) : null;
+    const end = predEnd.trim() !== '' ? parseFloat(predEnd) : null;
+
+    const gradeObj = GRADE_SCALE.find((g) => g.grade === targetGrade);
+    if (!gradeObj) return null;
+    const minNeeded = (gradeObj.min / 100) * totalMax;
+
+    const messages: string[] = [];
+    let achievable = true;
+
+    if (isPrac) {
+      const iaVal = ia ?? 0;
+      const endVal = end ?? 0;
+      const curTotal = iaVal + endVal;
+      if (ia !== null && end !== null) {
+        if (curTotal >= minNeeded) {
+          messages.push(`Achieved ${targetGrade}! Total: ${curTotal.toFixed(1)}/${totalMax}`);
+        } else {
+          achievable = false;
+          messages.push(`Short by ${(minNeeded - curTotal).toFixed(1)} marks for ${targetGrade}.`);
+        }
+      } else if (ia !== null) {
+        const neededEnd = minNeeded - iaVal;
+        if (neededEnd <= 0) messages.push(`IA alone secures ${targetGrade}!`);
+        else if (neededEnd <= endMax)
+          messages.push(`Need End >= ${neededEnd.toFixed(1)} / ${endMax}`);
+        else {
+          achievable = false;
+          messages.push(`Impossible: would need End = ${neededEnd.toFixed(1)} (max ${endMax}).`);
+        }
+      } else {
+        messages.push(`Need total >= ${minNeeded.toFixed(1)} / ${totalMax}.`);
+      }
+    } else {
+      const iaVal = ia ?? 0;
+      const midVal = mid ?? 0;
+      const endVal = end ?? 0;
+      const curTotal = iaVal + midVal + endVal / 2;
+      const filled = [ia, mid, end].filter((x) => x !== null).length;
+
+      if (filled === 3) {
+        if (curTotal >= minNeeded && endVal >= 35) {
+          messages.push(`Achieved ${targetGrade}! Total: ${curTotal.toFixed(1)}/${totalMax}`);
+        } else {
+          achievable = false;
+          if (curTotal < minNeeded) {
+            messages.push(`Short by ${(minNeeded - curTotal).toFixed(1)} marks.`);
+          }
+          if (endVal < 35) {
+            messages.push('End < 35 triggers automatic Fail rule.');
+          }
+        }
+      } else if (filled === 2 && end === null) {
+        const neededEnd = Math.max(35, 2 * (minNeeded - iaVal - midVal));
+        if (neededEnd <= endMax) {
+          messages.push(`Need End >= ${neededEnd.toFixed(1)} / ${endMax} (min 35 pass rule applied).`);
+        } else {
+          achievable = false;
+          messages.push(`Impossible: would need End = ${neededEnd.toFixed(1)} (max ${endMax}).`);
+        }
+      } else if (filled === 2 && mid === null) {
+        const neededMid = minNeeded - iaVal - endVal / 2;
+        if (endVal < 35) {
+          achievable = false;
+          messages.push('End < 35 triggers automatic Fail rule.');
+        } else if (neededMid <= midMax) {
+          messages.push(`Need Mid >= ${Math.max(0, neededMid).toFixed(1)} / ${midMax}.`);
+        } else {
+          achievable = false;
+          messages.push(`Impossible: would need Mid = ${neededMid.toFixed(1)} (max ${midMax}).`);
+        }
+      } else if (filled === 2 && ia === null) {
+        const neededIA = minNeeded - midVal - endVal / 2;
+        if (endVal < 35) {
+          achievable = false;
+          messages.push('End < 35 triggers automatic Fail rule.');
+        } else if (neededIA <= iaMax) {
+          messages.push(`Need IA >= ${Math.max(0, neededIA).toFixed(1)} / ${iaMax}.`);
+        } else {
+          achievable = false;
+          messages.push(`Impossible: would need IA = ${neededIA.toFixed(1)} (max ${iaMax}).`);
+        }
+      } else {
+        messages.push(`Formula: IA + Mid + End/2 >= ${minNeeded.toFixed(1)} (with End >= 35).`);
+      }
+    }
+
+    return { achievable, messages };
+  }, [selectedSubj, predIA, predMid, predEnd, targetGrade]);
+
+  // --- SGPA Redistribution Planner State ---
+  const [targetSGPAInput, setTargetSGPAInput] = useState<string>('8.5');
+  const [planState, setPlanState] = useState<
+    Record<string, { targetEnd: number; locked: boolean; manual: boolean }>
+  >({});
+  const [planAnalyzed, setPlanAnalyzed] = useState(false);
+  const [planSuccess, setPlanSuccess] = useState(true);
+  const [predictedSGPA, setPredictedSGPA] = useState<number>(0);
+
+  useEffect(() => {
+    setPlanAnalyzed(false);
+    setPlanState({});
+  }, [activeSemester, subjects.length]);
+
+  const runDistribution = (
+    nextState: Record<string, { targetEnd: number; locked: boolean; manual: boolean }>,
+    targetVal: number
+  ) => {
+    const res = redistributeSGPATarget(subjects, targetVal, nextState);
+    const merged: Record<string, { targetEnd: number; locked: boolean; manual: boolean }> = {};
+    for (const s of subjects) {
+      const isFinal = isSubjectFinalized(s);
+      const prev = nextState[s.id];
+      merged[s.id] = {
+        targetEnd: res.allocations[s.id] ?? 0,
+        locked: isFinal ? true : prev?.locked ?? false,
+        manual: isFinal ? true : prev?.manual ?? false,
+      };
+    }
+    setPlanState(merged);
+    setPlanSuccess(res.success);
+    setPredictedSGPA(res.predictedSGPA);
+    setPlanAnalyzed(true);
+  };
+
+  const handleAnalyzeSGPA = () => {
+    const targetVal = parseFloat(targetSGPAInput);
+    if (isNaN(targetVal) || targetVal < 0 || targetVal > 10) return;
+
+    const initialState: Record<string, { targetEnd: number; locked: boolean; manual: boolean }> =
+      {};
+    for (const s of subjects) {
+      const isFinal = isSubjectFinalized(s);
+      initialState[s.id] = {
+        targetEnd: isFinal ? parseFloat(String(s.end || '0')) || 0 : 0,
+        locked: isFinal,
+        manual: isFinal,
+      };
+    }
+    runDistribution(initialState, targetVal);
+  };
+
+  const handleToggleLock = (subjId: string) => {
+    const s = subjects.find((x) => x.id === subjId);
+    if (!s || isSubjectFinalized(s)) return;
+    const targetVal = parseFloat(targetSGPAInput) || 8.5;
+    const cur = planState[subjId] || { targetEnd: 0, locked: false, manual: false };
+    const nextLocked = !cur.locked;
+    const nextState = {
+      ...planState,
+      [subjId]: {
+        ...cur,
+        locked: nextLocked,
+        manual: nextLocked ? cur.manual : false,
+      },
     };
-    simSubj.grade = computeFinalGrade(simSubj);
-    simSubj.grade_point = getGradePoint(simSubj.grade);
-    return simSubj;
-  });
-  const simulatedSgpa = calculateSGPA(simulatedSubjects);
-
-  // AI Advice state
-  const [loadingAi, setLoadingAi] = useState(false);
-  const [aiResult, setAiResult] = useState<AIAdviceResult | null>(null);
-
-  const handleGenerateAi = async () => {
-    if (!userData) return;
-    setLoadingAi(true);
-    try {
-      const result = await generateAcademicAdvice(userData, activeSemester, targetSgpa);
-      setAiResult(result);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoadingAi(false);
-    }
+    runDistribution(nextState, targetVal);
   };
 
-  const handleApplySimulatedMarks = () => {
-    if (!onUpdateMarks) return;
-    Object.entries(simulatedEndMarks).forEach(([sId, endVal]) => {
-      onUpdateMarks(activeSemester, sId, 'end', String(endVal));
-    });
+  const handleManualEndChange = (subjId: string, valStr: string) => {
+    const s = subjects.find((x) => x.id === subjId);
+    if (!s || isSubjectFinalized(s)) return;
+    const val = Math.max(0, Math.min(parseFloat(valStr) || 0, s.end_max || 100));
+    const targetVal = parseFloat(targetSGPAInput) || 8.5;
+    const cur = planState[subjId] || { targetEnd: 0, locked: false, manual: false };
+    const nextState = {
+      ...planState,
+      [subjId]: {
+        ...cur,
+        targetEnd: val,
+        manual: true,
+      },
+    };
+    runDistribution(nextState, targetVal);
+  };
+
+  // --- Gemini AI Advisor State ---
+  const [customPrompt, setCustomPrompt] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiResult, setAiResult] = useState<AIRecommendationResponse | null>(null);
+
+  const handleAskAI = async () => {
+    setAiLoading(true);
+    try {
+      const targetVal = parseFloat(targetSGPAInput);
+      const res = await fetchAIAdvice({
+        userData: data,
+        activeSemester,
+        targetSGPA: !isNaN(targetVal) ? targetVal : undefined,
+        targetCGPA: data.settings?.target_cgpa,
+        customPrompt: customPrompt.trim() || undefined,
+      });
+      setAiResult(res);
+    } finally {
+      setAiLoading(false);
+    }
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-8">
-      {/* Header */}
-      <div>
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold flex items-center gap-2">
-              <span>🎯</span> AI Academic & Grade Planner
-            </h1>
-            <p className="text-secondary text-sm">
-              Target SGPA optimization, greedy mark redistribution, and Gemini AI study strategies
-            </p>
-          </div>
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Planning & AI Advisor</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Semester {activeSemester} • Predict grades, solve target SGPAs, and consult Gemini AI
+          </p>
+        </div>
 
-          <button
-            onClick={handleGenerateAi}
-            disabled={loadingAi || subjects.length === 0}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-bold shadow-lg shadow-purple-500/30 transition flex items-center gap-2 disabled:opacity-50 text-xs sm:text-sm"
-          >
-            {loadingAi ? (
-              <>
-                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>Consulting Gemini AI...</span>
-              </>
-            ) : (
-              <>
-                <span>✨</span>
-                <span>Generate AI Study Strategy</span>
-              </>
-            )}
-          </button>
+        {/* Tabs */}
+        <div className="glass-panel p-1 inline-flex gap-1 self-start">
+          {[
+            { id: 'sgpa', label: 'SGPA Planner', icon: Target },
+            { id: 'subject', label: 'Subject Predictor', icon: Calculator },
+            { id: 'ai', label: 'AI Advisor', icon: Sparkles },
+          ].map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              onClick={() => setActiveTab(id as 'sgpa' | 'subject' | 'ai')}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all',
+                activeTab === id
+                  ? 'bg-gradient-to-r from-purple-600 to-cyan-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/60'
+              )}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Target SGPA & What-If Simulator Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Target SGPA Card */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="glass-dark rounded-3xl p-6 border shadow-xl flex flex-col justify-between"
-        >
-          <div>
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <span>🎯</span> SGPA Target
-              </h2>
-              <span className="text-xs px-2.5 py-1 rounded-full bg-purple-500/20 text-purple-400 font-bold border border-purple-500/30">
-                Sem {activeSemester}
-              </span>
-            </div>
-
-            <p className="text-xs text-secondary mb-4">
-              Slide to set target SGPA. Click "Auto-Distribute" to calculate required End marks across unlocked courses.
-            </p>
-
-            <div className="text-center py-4 bg-black/5 dark:bg-white/5 rounded-2xl border mb-4">
-              <span className="text-4xl sm:text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-purple-500 to-pink-500">
-                {targetSgpa.toFixed(2)}
-              </span>
-              <span className="block text-xs text-secondary mt-1">
-                Current: <strong>{currentSgpa.toFixed(2)}</strong>
-              </span>
-            </div>
-
-            {/* Range Slider */}
-            <input
-              type="range"
-              min="5.0"
-              max="10.0"
-              step="0.1"
-              value={targetSgpa}
-              onChange={(e) => setTargetSgpa(parseFloat(e.target.value))}
-              className="w-full accent-purple-500 cursor-pointer"
-            />
-            <div className="flex justify-between text-[11px] text-secondary mt-1 font-mono">
-              <span>5.0</span>
-              <span>7.5</span>
-              <span>10.0</span>
-            </div>
-
-            <button
-              onClick={handleAutoDistribute}
-              className="mt-5 w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md shadow-purple-600/20 transition flex items-center justify-center gap-1.5"
-            >
-              <span>⚡</span>
-              <span>Auto-Distribute for Target {targetSgpa.toFixed(2)}</span>
-            </button>
-
-            {distributeStatus && (
-              <div className="mt-3 p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/30 text-[11px] text-purple-300">
-                {distributeStatus}
-              </div>
-            )}
-          </div>
-
-          <div className="mt-6 pt-4 border-t border-black/10 dark:border-white/10 text-xs text-secondary space-y-1">
-            <div className="flex justify-between">
-              <span>Simulated SGPA:</span>
-              <strong className="text-purple-400 font-bold">{simulatedSgpa.toFixed(2)}</strong>
-            </div>
-            <div className="flex justify-between">
-              <span>SGPA Difference:</span>
-              <strong className={simulatedSgpa >= targetSgpa ? 'text-green-500' : 'text-yellow-500'}>
-                {(simulatedSgpa - targetSgpa >= 0 ? '+' : '') + (simulatedSgpa - targetSgpa).toFixed(2)}
-              </strong>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* What-If Interactive Simulator */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="glass-dark rounded-3xl p-6 border shadow-xl lg:col-span-2 flex flex-col justify-between"
-        >
-          <div>
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
-              <div>
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <span>🎛️</span> "What-If" Exam Simulator & Lock Controls
-                </h2>
-                <p className="text-xs text-secondary">
-                  Toggle 🔒 to freeze known marks. Drag sliders to preview projected grades in real time.
-                </p>
-              </div>
-
+      {/* Tab 1: SGPA Target Planner */}
+      {activeTab === 'sgpa' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-4 glass-card p-5 space-y-4">
+            <h2 className="font-bold text-base">Target SGPA</h2>
+            <div className="flex gap-2">
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="10"
+                value={targetSGPAInput}
+                onChange={(e) => setTargetSGPAInput(e.target.value)}
+                placeholder="e.g. 8.5"
+                className="flex-1 glass-input font-bold"
+              />
               <button
-                onClick={handleApplySimulatedMarks}
-                className="px-3 py-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl transition font-bold whitespace-nowrap shadow-sm"
+                onClick={handleAnalyzeSGPA}
+                disabled={subjects.length === 0}
+                className="px-4 py-2 rounded-lg bg-gradient-to-r from-purple-600 to-cyan-600 hover:from-purple-500 hover:to-cyan-500 text-white text-sm font-semibold disabled:opacity-50 transition-all"
               >
-                Apply to Real Marks
+                Analyze
               </button>
             </div>
 
-            {subjects.length === 0 ? (
-              <div className="text-center py-8 text-secondary text-sm">
-                No subjects found in Semester {activeSemester}. Add subjects in the SGPA page first.
+            <div className="space-y-2 pt-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Loaded Subjects ({subjects.length})
+              </div>
+              {subjects.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  No subjects in Semester {activeSemester}. Add subjects in Semester SGPA.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                  {subjects.map((s) => {
+                    const isFinal = isSubjectFinalized(s);
+                    const calc = computeSubjectGrade(s);
+                    return (
+                      <div
+                        key={s.id}
+                        className="glass-panel px-3 py-2 flex items-center justify-between text-xs"
+                      >
+                        <div>
+                          <span className="font-semibold">{s.name}</span>
+                          <span className="ml-1.5 text-slate-400">
+                            [{s.is_practical ? 'P' : 'T'}] {s.credits} cr
+                          </span>
+                        </div>
+                        <span
+                          className={cn(
+                            'font-bold px-1.5 py-0.5 rounded',
+                            isFinal
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : 'bg-slate-500/15 text-slate-400'
+                          )}
+                        >
+                          {isFinal ? `Final: ${calc.grade}` : 'Open'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="lg:col-span-8 glass-card p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-base">Required End-Sem Distribution</h2>
+              {planAnalyzed && (
+                <div
+                  className={cn(
+                    'inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full',
+                    planSuccess
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-rose-500/15 text-rose-400'
+                  )}
+                >
+                  {planSuccess ? (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                  )}
+                  Predicted SGPA: {predictedSGPA.toFixed(2)}
+                </div>
+              )}
+            </div>
+
+            {!planAnalyzed ? (
+              <div className="py-12 text-center text-sm text-slate-400">
+                Enter your target SGPA and click <strong className="text-slate-200">Analyze</strong>{' '}
+                to distribute required End-Sem marks across unfinished subjects.
               </div>
             ) : (
-              <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
-                {subjects.map((s, idx) => {
-                  const sId = s.id || String(idx);
-                  const endVal = simulatedEndMarks[sId] ?? (parseFloat(s.end) || 0);
-                  const simSubj = simulatedSubjects[idx];
-                  const grade = simSubj?.grade;
-                  const isPract = s.is_practical;
-                  const isLocked = lockedIds.has(sId);
+              <div className="space-y-2.5">
+                {subjects.map((s) => {
+                  const isFinal = isSubjectFinalized(s);
+                  const st = planState[s.id] || { targetEnd: 0, locked: isFinal, manual: isFinal };
+                  const gp = gradePointForEnd(
+                    parseFloat(String(s.ia || '0')) || 0,
+                    parseFloat(String(s.mid || '0')) || 0,
+                    st.targetEnd,
+                    s.is_practical,
+                    s.total_marks || 100
+                  );
+                  const gradeObj = GRADE_SCALE.find((g) => g.points === gp);
 
                   return (
                     <div
-                      key={sId}
-                      className="glass rounded-2xl p-3 border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+                      key={s.id}
+                      className="glass-panel p-3 flex flex-wrap items-center justify-between gap-3"
                     >
-                      {/* Name & Lock */}
-                      <div className="flex items-center gap-2.5 min-w-[150px]">
-                        <button
-                          onClick={() => toggleLock(sId)}
-                          className={`p-1.5 rounded-lg text-xs transition border ${
-                            isLocked
-                              ? 'bg-purple-500/20 text-purple-400 border-purple-500/30'
-                              : 'bg-black/5 dark:bg-white/5 text-secondary border-black/10 dark:border-white/10 hover:text-foreground'
-                          }`}
-                          title={isLocked ? 'Locked (will not be modified by auto-distribution)' : 'Unlocked'}
-                        >
-                          {isLocked ? '🔒' : '🔓'}
-                        </button>
-                        <div>
-                          <p className="text-xs font-bold truncate max-w-[170px]">{s.name}</p>
-                          <p className="text-[10px] text-secondary">
-                            {s.credits} Credits · {isPract ? 'Practical' : 'Theory'}
-                          </p>
+                      <div className="min-w-[160px]">
+                        <div className="font-semibold text-sm flex items-center gap-2">
+                          {s.name}
+                          {isFinal && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-500/20 text-slate-400">
+                              Finalized
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          {s.credits} Credits • Projected Grade:{' '}
+                          <span className="font-bold text-cyan-400">{gradeObj?.grade || 'F'}</span>
                         </div>
                       </div>
 
-                      {/* Slider */}
-                      <div className="flex-1 w-full sm:w-auto flex items-center gap-2">
-                        <span className="text-xs font-mono font-bold w-7 text-right">
-                          {endVal}
-                        </span>
-                        <input
-                          type="range"
-                          min="0"
-                          max={s.end_max}
-                          value={endVal}
-                          onChange={(e) =>
-                            setSimulatedEndMarks((prev) => ({
-                              ...prev,
-                              [sId]: parseInt(e.target.value) || 0,
-                            }))
-                          }
-                          className="flex-1 accent-purple-500 cursor-pointer"
-                        />
-                        <span className="text-[10px] font-mono text-secondary w-7">
-                          /{s.end_max}
-                        </span>
-                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs text-slate-400">Target End:</span>
+                          <input
+                            type="number"
+                            disabled={isFinal}
+                            min="0"
+                            max={s.end_max}
+                            value={Math.round(st.targetEnd * 10) / 10}
+                            onChange={(e) => handleManualEndChange(s.id, e.target.value)}
+                            className="w-20 glass-input text-center font-bold py-1 disabled:opacity-50"
+                          />
+                          <span className="text-xs text-slate-400">/ {s.end_max}</span>
+                        </div>
 
-                      {/* Grade Badge */}
-                      <div className="flex items-center gap-2 min-w-[75px] justify-end">
-                        <span
-                          className={`text-xs font-black px-2 py-0.5 rounded ${
-                            grade === 'O'
-                              ? 'bg-emerald-500 text-white'
-                              : grade === 'A+'
-                              ? 'bg-blue-600 text-white'
-                              : grade === 'A'
-                              ? 'bg-cyan-600 text-white'
-                              : grade === 'B+'
-                              ? 'bg-yellow-500 text-black'
-                              : grade === 'F'
-                              ? 'bg-red-600 text-white'
-                              : 'bg-gray-600 text-white'
-                          }`}
+                        <button
+                          onClick={() => handleToggleLock(s.id)}
+                          disabled={isFinal}
+                          title={isFinal ? 'Finalized subjects are locked' : 'Toggle lock'}
+                          className={cn(
+                            'p-2 rounded-lg border transition-colors disabled:opacity-40',
+                            st.locked
+                              ? 'bg-purple-500/20 border-purple-500/40 text-purple-400'
+                              : 'border-slate-700 text-slate-400 hover:text-slate-200'
+                          )}
                         >
-                          {grade || '—'}
-                        </span>
-                        <span className="text-xs text-purple-400 font-extrabold">
-                          {simSubj?.grade_point || 0} pts
-                        </span>
+                          {st.locked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                        </button>
                       </div>
                     </div>
                   );
@@ -345,97 +469,205 @@ export const PlanningPage: React.FC<PlanningPageProps> = ({ userData, onUpdateMa
               </div>
             )}
           </div>
-        </motion.div>
-      </div>
+        </div>
+      )}
 
-      {/* AI Advice Output Card */}
-      <AnimatePresence>
-        {aiResult && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 20 }}
-            className="glass-dark rounded-3xl p-6 sm:p-8 border shadow-2xl space-y-6"
-          >
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-black/10 dark:border-white/10 pb-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xl">✨</span>
-                  <h2 className="text-xl font-bold">{aiResult.title}</h2>
-                  <span
-                    className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
-                      aiResult.source === 'gemini'
-                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                        : 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30'
-                    }`}
+      {/* Tab 2: Subject Predictor */}
+      {activeTab === 'subject' && (
+        <div className="glass-card p-6 max-w-2xl space-y-5">
+          <h2 className="font-bold text-base">Subject Grade Predictor</h2>
+          {subjects.length === 0 ? (
+            <p className="text-sm text-slate-400">
+              No subjects in Semester {activeSemester}.
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Subject
+                  </label>
+                  <select
+                    value={selectedSubjId}
+                    onChange={(e) => handleSelectSubject(e.target.value)}
+                    className="w-full glass-input"
                   >
-                    {aiResult.source === 'gemini' ? 'Gemini AI' : 'Academic Heuristic'}
-                  </span>
+                    {subjects.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.is_practical ? 'Practical' : 'Theory'})
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <p className="text-xs text-secondary mt-1">{aiResult.summary}</p>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Target Grade
+                  </label>
+                  <select
+                    value={targetGrade}
+                    onChange={(e) => setTargetGrade(e.target.value)}
+                    className="w-full glass-input font-bold"
+                  >
+                    {GRADE_NAMES.map((g) => (
+                      <option key={g} value={g}>
+                        Grade {g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              <button
-                onClick={() => setAiResult(null)}
-                className="text-secondary hover:text-foreground text-xs px-2.5 py-1 rounded-lg glass"
-              >
-                Dismiss
-              </button>
-            </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    IA (/{selectedSubj?.ia_max})
+                  </label>
+                  <input
+                    type="number"
+                    value={predIA}
+                    onChange={(e) => setPredIA(e.target.value)}
+                    placeholder="Optional"
+                    className="w-full glass-input"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Mid (/{selectedSubj?.mid_max})
+                  </label>
+                  <input
+                    type="number"
+                    disabled={selectedSubj?.is_practical}
+                    value={selectedSubj?.is_practical ? '' : predMid}
+                    onChange={(e) => setPredMid(e.target.value)}
+                    placeholder={selectedSubj?.is_practical ? 'N/A' : 'Optional'}
+                    className="w-full glass-input disabled:opacity-40"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    End (/{selectedSubj?.end_max})
+                  </label>
+                  <input
+                    type="number"
+                    value={predEnd}
+                    onChange={(e) => setPredEnd(e.target.value)}
+                    placeholder="Optional"
+                    className="w-full glass-input"
+                  />
+                </div>
+              </div>
 
-            {/* High Priority Subjects */}
-            {aiResult.highPrioritySubjects.length > 0 && (
-              <div>
-                <h3 className="text-sm font-bold mb-3 flex items-center gap-1.5">
-                  <span>⚡</span> High Leverage Subjects (Highest GPA Impact)
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {aiResult.highPrioritySubjects.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="glass rounded-2xl p-4 border space-y-2"
-                    >
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <h4 className="font-bold text-sm">{item.name}</h4>
-                          <span className="text-xs text-purple-400 font-semibold">
-                            {item.credits} Credits Course
-                          </span>
-                        </div>
-                        <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
-                            item.urgency === 'high'
-                              ? 'bg-red-500/20 text-red-400 border border-red-500/30'
-                              : 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30'
-                          }`}
-                        >
-                          {item.urgency} priority
-                        </span>
-                      </div>
-                      <p className="text-xs text-secondary">{item.reason}</p>
-                      <div className="text-xs font-bold text-emerald-500 pt-1">
-                        🎯 Recommended End Sem Target: {item.targetEndMarks} marks
-                      </div>
+              {subjectPrediction && (
+                <div
+                  className={cn(
+                    'p-4 rounded-xl border space-y-1.5 text-sm',
+                    subjectPrediction.achievable
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+                  )}
+                >
+                  {subjectPrediction.messages.map((m, idx) => (
+                    <div key={idx} className="font-medium">
+                      {m}
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </>
+          )}
+        </div>
+      )}
 
-            {/* Full Report Details */}
-            {aiResult.fullReport && (
-              <div className="glass rounded-2xl p-5 border space-y-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-secondary">
-                  Detailed Academic Assessment
-                </h3>
-                <div className="text-xs leading-relaxed whitespace-pre-line font-sans">
-                  {aiResult.fullReport}
+      {/* Tab 3: Gemini AI Advisor */}
+      {activeTab === 'ai' && (
+        <div className="glass-card p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 className="font-bold text-base flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-cyan-400" />
+                Gemini Academic Advisor
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Analyzes your Semester {activeSemester} marks, credit weights, and End ≥ 35 rules.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-3">
+            <input
+              type="text"
+              value={customPrompt}
+              onChange={(e) => setCustomPrompt(e.target.value)}
+              placeholder="Optional: Ask a specific question (e.g., How can I hit 9.0 SGPA?)"
+              className="flex-1 glass-input"
+            />
+            <button
+              onClick={handleAskAI}
+              disabled={aiLoading}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-cyan-600 hover:from-purple-500 hover:to-cyan-500 text-white text-sm font-semibold shadow-md shadow-purple-500/20 disabled:opacity-60 transition-all"
+            >
+              {aiLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Analyzing...
+                </>
+              ) : (
+                <>
+                  <Send className="w-4 h-4" />
+                  Get AI Strategy
+                </>
+              )}
+            </button>
+          </div>
+
+          {aiResult && (
+            <div className="space-y-4 pt-2">
+              <div className="glass-panel p-4">
+                <div className="text-xs font-semibold uppercase tracking-wider text-cyan-400 mb-1">
+                  Executive Summary
+                </div>
+                <p className="text-sm leading-relaxed">{aiResult.summary}</p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="glass-panel p-4 space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                    Action Items
+                  </div>
+                  <ul className="text-xs space-y-1.5 list-disc pl-4 text-slate-600 dark:text-slate-300">
+                    {aiResult.actionItems.map((item, i) => (
+                      <li key={i}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="glass-panel p-4 space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-rose-400">
+                    Risk / Weak Areas
+                  </div>
+                  <ul className="text-xs space-y-1.5 list-disc pl-4 text-slate-600 dark:text-slate-300">
+                    {aiResult.weakAreas.map((item, i) => (
+                      <li key={i}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="glass-panel p-4 space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-purple-400">
+                    Strategy Tips
+                  </div>
+                  <ul className="text-xs space-y-1.5 list-disc pl-4 text-slate-600 dark:text-slate-300">
+                    {aiResult.strategyTips.map((item, i) => (
+                      <li key={i}>{item}</li>
+                    ))}
+                  </ul>
                 </div>
               </div>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
-};
+}

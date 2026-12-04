@@ -1,173 +1,147 @@
-import { UserData, Semester, Subject } from '../types';
-import { calculateMarkTotal, computeFinalGrade, calculateSGPA, getGradePoint } from './gradeCalc';
+import { AppStateData, Subject } from '../types';
+import { computeSubjectGrade, calculateSGPA, calculateCGPA } from './gradeCalc';
 
-export interface AIAdviceResult {
-  source: 'gemini' | 'heuristic';
-  title: string;
-  summary: string;
-  highPrioritySubjects: {
-    name: string;
-    credits: number;
-    reason: string;
-    targetEndMarks: number;
-    urgency: 'high' | 'medium' | 'low';
-  }[];
-  studyStrategy: string[];
-  fullReport: string;
+const GEMINI_BASE_URL = import.meta.env.VITE_GEMINI_BASE_URL || import.meta.env.GEMINI_BASE_URL || 'https://gemini-web2api-clone.vercel.app/v1';
+const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.GEMINI_API_KEY || 'anything';
+
+export interface AIRecommendationRequest {
+  userData: AppStateData;
+  activeSemester: string;
+  targetSGPA?: number;
+  targetCGPA?: number;
+  customPrompt?: string;
 }
 
-const GEMINI_API_URL = 'https://gemini-web2api-clone.vercel.app/v1/chat/completions';
+export interface AIRecommendationResponse {
+  summary: string;
+  actionItems: string[];
+  weakAreas: string[];
+  strategyTips: string[];
+}
 
-/**
- * Generate context-aware academic advice using Gemini API with intelligent fallback
- */
-export async function generateAcademicAdvice(
-  userData: UserData,
-  activeSemesterId: string,
-  targetSgpa: number = 9.0
-): Promise<AIAdviceResult> {
-  const semester: Semester | undefined = userData.semesters[activeSemesterId];
-  const subjects: Subject[] = semester?.subjects || [];
-  const currentSgpa = semester ? calculateSGPA(subjects) : 0;
+export async function fetchAIAdvice(request: AIRecommendationRequest): Promise<AIRecommendationResponse> {
+  const { userData, activeSemester, targetSGPA, targetCGPA, customPrompt } = request;
 
-  // 1. Prepare analysis
-  const analyzedSubjects = subjects.map(s => {
-    const total = calculateMarkTotal(s);
-    const grade = computeFinalGrade(s);
-    const pts = getGradePoint(grade);
-    const ia = parseFloat(s.ia) || 0;
-    const mid = parseFloat(s.mid) || 0;
-    const end = parseFloat(s.end) || 0;
+  // Prepare context summary
+  const activeSemData = userData.semesters[activeSemester];
+  const activeSubjects: Subject[] = activeSemData?.subjects || [];
+  const semSGPA = calculateSGPA(activeSubjects);
+  const overallCGPA = calculateCGPA(userData.semesters);
 
-    // Minimum end marks needed for theory pass
-    const endPassThreshold = s.is_practical ? 0 : 35;
-    const isAtRiskOfEndFail = !s.is_practical && end > 0 && end < 35;
+  const subjectBreakdown = activeSubjects.map((s) => {
+    const calc = computeSubjectGrade(s);
+    return `- ${s.name} (${s.is_practical ? 'Practical' : 'Theory'}, ${s.credits} Credits): IA=${s.ia || 0}/${s.ia_max}, Mid=${s.is_practical ? 'N/A' : s.mid || 0}/${s.mid_max}, End=${s.end || 0}/${s.end_max} -> Current Grade: ${calc.grade} (Total: ${calc.total.toFixed(1)}/${s.total_marks})`;
+  }).join('\n');
 
-    // For theory: total = ia + mid + end/2. For 80% (A+): need total >= 80
-    // end = (80 - ia - mid) * 2
-    let targetForA = s.is_practical ? Math.max(35, 70 - ia) : Math.max(35, Math.ceil((70 - ia - mid) * 2));
-    targetForA = Math.min(s.end_max, Math.max(endPassThreshold, targetForA));
+  const systemPrompt = `You are an expert Academic Advisor & GPA Strategist for college engineering and university students.
+Your university grading rules:
+1. Scale: O (80-100, 10 GP), A+ (70-79, 9 GP), A (60-69, 8 GP), B+ (55-59, 7 GP), B (50-54, 6 GP), C (45-49, 5 GP), P (40-44, 4 GP), F (0-39, 0 GP).
+2. CRITICAL THEORY RULE: For theory subjects, End-sem exam must be >= 35 out of 100, otherwise student automatically fails (F) regardless of total marks!
+3. Practical subjects: IA + End. Theory: IA + Mid + (End / 2). Total = 100.
+High credit subjects impact SGPA drastically. Give practical, high-impact tactical advice to maximize their SGPA/CGPA.`;
 
-    let urgency: 'high' | 'medium' | 'low' = 'low';
-    let reason = 'Good trajectory.';
+  const userQuery = `Current Academic Profile:
+- Active Semester: Semester ${activeSemester}
+- Semester SGPA: ${semSGPA.sgpa !== null ? semSGPA.sgpa : 'In Progress'} (Credits: ${semSGPA.totalCredits})
+- Overall CGPA: ${overallCGPA.cgpa !== null ? overallCGPA.cgpa : 'Not available'}
+${targetSGPA ? `- Target SGPA for Semester: ${targetSGPA}` : ''}
+${targetCGPA ? `- Target Cumulative CGPA: ${targetCGPA}` : ''}
 
-    if (isAtRiskOfEndFail) {
-      urgency = 'high';
-      reason = `End semester score (${end}) violates End ≥ 35 theory requirement. Guaranteed fail unless ≥ 35.`;
-    } else if (s.credits >= 4 && pts < 8) {
-      urgency = 'high';
-      reason = `High credit course (4 credits) with grade ${grade || 'Incomplete'}. Major drag on SGPA.`;
-    } else if (pts < 7) {
-      urgency = 'medium';
-      reason = `Current grade point is ${pts}. Target at least 70% in remaining exams.`;
-    }
+Subject Details for Semester ${activeSemester}:
+${subjectBreakdown || 'No subjects registered yet.'}
 
-    return {
-      name: s.name,
-      credits: s.credits,
-      isPractical: s.is_practical,
-      ia,
-      mid,
-      end,
-      total,
-      grade,
-      points: pts,
-      urgency,
-      reason,
-      targetEndMarks: targetForA,
-    };
-  });
+${customPrompt ? `Student's specific question: "${customPrompt}"` : 'Please provide strategic advice on maximizing my GPA.'}
 
-  const highPriority = analyzedSubjects
-    .filter(s => s.urgency !== 'low')
-    .sort((a, b) => b.credits - a.credits)
-    .map(s => ({
-      name: s.name,
-      credits: s.credits,
-      reason: s.reason,
-      targetEndMarks: s.targetEndMarks,
-      urgency: s.urgency,
-    }));
+Respond in strict valid JSON format with keys:
+{
+  "summary": "1-2 concise summary sentences outlining status and feasibility",
+  "actionItems": ["specific step 1", "specific step 2", "specific step 3"],
+  "weakAreas": ["risk factor or subject that needs urgent attention"],
+  "strategyTips": ["tactical study/scoring advice, highlighting End >= 35 rule where applicable"]
+}`;
 
-  // Heuristic Fallback Strategy
-  const heuristicStrategies: string[] = [
-    `Target SGPA: ${targetSgpa.toFixed(2)} (Current estimated: ${currentSgpa.toFixed(2)}). Focus 60% of prep time on 4-credit courses.`,
-    `Mandatory rule: Theory subjects require End Sem ≥ 35 regardless of IA/Mid totals. Ensure you clear this threshold first.`,
-    `Practical courses only depend on IA + End. Target maximum possible in IA to buffer the final practical exam.`,
-    `In theory courses where IA + Mid are below 35, you must score at least 70/100 in End Sem to achieve grade A or higher.`
-  ];
-
-  const fallbackResult: AIAdviceResult = {
-    source: 'heuristic',
-    title: `Academic Performance Analysis - Semester ${activeSemesterId}`,
-    summary: `Current SGPA is estimated at ${currentSgpa.toFixed(2)}. To hit your target of ${targetSgpa.toFixed(2)}, prioritize your highest-credit courses and ensure theory End Sem ≥ 35 marks.`,
-    highPrioritySubjects: highPriority.length > 0 ? highPriority : analyzedSubjects.slice(0, 2).map(s => ({
-      name: s.name,
-      credits: s.credits,
-      reason: 'Maintain strong study schedule for core subject.',
-      targetEndMarks: s.targetEndMarks,
-      urgency: 'medium' as const,
-    })),
-    studyStrategy: heuristicStrategies,
-    fullReport: `### Semester ${activeSemesterId} Strategy Plan\n\n- **Target SGPA:** ${targetSgpa.toFixed(2)}\n- **Current SGPA:** ${currentSgpa.toFixed(2)}\n\n#### Focus Courses:\n${analyzedSubjects.map(s => `- **${s.name}** (${s.credits} Credits, ${s.isPractical ? 'Practical' : 'Theory'}): IA: ${s.ia}, Mid: ${s.mid || 'N/A'}, End: ${s.end || 'Pending'}. Grade: ${s.grade || 'Projected'}. Suggested End Mark: **${s.targetEndMarks}/${s.isPractical ? 50 : 100}**`).join('\n')}\n\n#### Action Items:\n${heuristicStrategies.map((s, i) => `${i + 1}. ${s}`).join('\n')}`
-  };
-
-  // 2. Try calling Gemini API
   try {
-    const prompt = `You are an expert university academic counselor and GPA optimizer.
-Analyze this student's semester data:
-Semester: ${activeSemesterId}
-Target SGPA: ${targetSgpa}
-Current SGPA: ${currentSgpa.toFixed(2)}
-Subjects:
-${analyzedSubjects.map(s => `- ${s.name} (${s.isPractical ? 'Practical' : 'Theory'}, ${s.credits} credits): IA=${s.ia}, Mid=${s.mid}, End=${s.end}, Current Total=${s.total.toFixed(1)}, Grade=${s.grade || 'Incomplete'}`).join('\n')}
-
-University Rules:
-1. SGPA = sum(grade_point * credits) / total_credits.
-2. For Theory subjects: End Semester Exam MUST be >= 35 out of 100 to pass, regardless of total marks.
-3. Total mark calculation: Practical = IA + End; Theory = IA + Mid + (End / 2).
-
-Provide a concise, high-impact study plan:
-1. Identify the top 2-3 highest leverage subjects based on credit weights.
-2. Specific End Semester exam targets to reach the student's target SGPA.
-3. Actionable preparation timeline.`;
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
-
-    const response = await fetch(GEMINI_API_URL, {
+    const response = await fetch(`${GEMINI_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer anything',
+        Authorization: `Bearer ${GEMINI_API_KEY}`,
       },
       body: JSON.stringify({
-        model: 'gemini-2.5-flash',
-        messages: [{ role: 'user', content: prompt }],
+        model: 'gemini-1.5-flash',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userQuery },
+        ],
         temperature: 0.7,
+        response_format: { type: 'json_object' },
       }),
-      signal: controller.signal,
     });
 
-    clearTimeout(timeoutId);
+    if (!response.ok) {
+      throw new Error(`Gemini API returned status ${response.status}`);
+    }
 
-    if (response.ok) {
-      const data = await response.json();
-      const content = data?.choices?.[0]?.message?.content;
-      if (content && typeof content === 'string' && content.trim().length > 20) {
-        return {
-          source: 'gemini',
-          title: `Gemini AI Academic Strategy - Semester ${activeSemesterId}`,
-          summary: `Personalized AI recommendations based on your current IA, Mid, and End marks for Semester ${activeSemesterId}.`,
-          highPrioritySubjects: highPriority,
-          studyStrategy: heuristicStrategies,
-          fullReport: content,
-        };
+    const data = await response.json();
+    const content = data.choices?.[0]?.message?.content || '{}';
+
+    try {
+      // Parse JSON from code fences if present
+      const cleanJson = content.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+      const parsed = JSON.parse(cleanJson);
+      return {
+        summary: parsed.summary || 'Recommendations generated based on your academic marks.',
+        actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems : ['Focus on high-credit subjects.'],
+        weakAreas: Array.isArray(parsed.weakAreas) ? parsed.weakAreas : ['Subjects below 50% current marks.'],
+        strategyTips: Array.isArray(parsed.strategyTips) ? parsed.strategyTips : ['Ensure End exams are >= 35 marks.'],
+      };
+    } catch {
+      return {
+        summary: content.slice(0, 200),
+        actionItems: ['Review your End exam requirements.'],
+        weakAreas: ['Theory subjects with pending End exams.'],
+        strategyTips: ['Keep End-semester score above 35 to prevent failing.'],
+      };
+    }
+  } catch (err: unknown) {
+    console.warn('AI Advisor call failed, using intelligent offline fallback', err);
+    return generateOfflineAdvice(activeSubjects, targetSGPA);
+  }
+}
+
+export function generateOfflineAdvice(subjects: Subject[], targetSGPA?: number): AIRecommendationResponse {
+  const weak: string[] = [];
+  const actions: string[] = [];
+  const tips: string[] = [];
+
+  for (const s of subjects) {
+    const calc = computeSubjectGrade(s);
+    if (!s.is_practical) {
+      const endVal = parseFloat(String(s.end || '0')) || 0;
+      if (s.end !== '' && endVal < 35) {
+        weak.push(`Critical: ${s.name} has End mark ${endVal} < 35 (Immediate Fail Rule).`);
       }
     }
-  } catch (e) {
-    console.warn('Gemini API call failed or timed out, using heuristic advisor:', e);
+    if (calc.points < 6 && (Number(s.credits) || 0) >= 3) {
+      weak.push(`${s.name} (${s.credits} Credits) is currently at Grade ${calc.grade}.`);
+      actions.push(`Target higher End score in ${s.name} to salvage grade points.`);
+    }
   }
 
-  return fallbackResult;
+  if (actions.length === 0) {
+    actions.push('Maintain consistent internal assessment (IA) scores across all subjects.');
+    actions.push('Prioritize 4-credit subjects during exam preparation.');
+  }
+
+  tips.push('Theory subjects require at least 35/100 in the End-Sem exam to pass.');
+  if (targetSGPA) {
+    tips.push(`To reach SGPA ${targetSGPA}, focus first on subjects where IA and Mid scores are already high.`);
+  }
+
+  return {
+    summary: 'Strategic academic breakdown calculated from your current score distribution.',
+    actionItems: actions,
+    weakAreas: weak.length > 0 ? weak : ['None detected - steady performance!'],
+    strategyTips: tips,
+  };
 }

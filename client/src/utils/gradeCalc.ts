@@ -1,337 +1,357 @@
-/**
- * Academic GPA Calculator - Grade Calculation Logic
- * Ported from Python to TypeScript with professional implementation
- */
+import type { Subject, GradeScaleItem, SemesterData } from '../types';
 
-import { Subject, Grade, GRADE_SCALE, GradeResult } from '../types';
+export const GRADE_SCALE: GradeScaleItem[] = [
+  { grade: 'O', min: 80, max: 100, points: 10 },
+  { grade: 'A+', min: 70, max: 79, points: 9 },
+  { grade: 'A', min: 60, max: 69, points: 8 },
+  { grade: 'B+', min: 55, max: 59, points: 7 },
+  { grade: 'B', min: 50, max: 54, points: 6 },
+  { grade: 'C', min: 45, max: 49, points: 5 },
+  { grade: 'P', min: 40, max: 44, points: 4 },
+  { grade: 'F', min: 0, max: 39, points: 0 },
+];
 
-/**
- * Get grade point value for a grade
- */
-export function getGradePoint(grade: Grade | 'NA/Ab' | null | undefined): number {
-  if (!grade) return 0;
-  const entry = GRADE_SCALE.find(g => g.grade === grade);
-  return entry ? entry.points : 0;
+export const GRADE_NAMES = GRADE_SCALE.filter((g) => g.grade !== 'F').map((g) => g.grade);
+
+export function getGradePoint(grade: string): number {
+  const match = GRADE_SCALE.find((g) => g.grade === grade);
+  return match ? match.points : 0;
 }
 
-/**
- * Convert marks percentage to grade
- * Matches the Python implementation exactly
- */
-export function getGradeFromMarks(marks: number, totalMarks: number = 100): Grade | 'NA/Ab' | null {
-  if (marks === null || marks === undefined || marks < 0) return 'NA/Ab';
+export function getGradeFromMarks(marks: number | null, totalMarks: number = 100): string {
+  if (marks === null || isNaN(marks)) return 'F';
   const pct = totalMarks > 0 ? (marks / totalMarks) * 100 : 0;
-  
-  for (const { grade, min, max } of GRADE_SCALE) {
-    if (pct >= min && pct <= max) {
-      return grade;
+  for (const item of GRADE_SCALE) {
+    if (pct >= item.min && pct <= item.max) {
+      return item.grade;
     }
   }
   return 'F';
 }
 
 /**
- * Compute grade with the End ≥ 35 rule for theory subjects
- * Theory subjects fail if End exam < 35 regardless of total
+ * Theory subjects fail if End < 35 regardless of total marks.
+ * Practical subjects do not have the End >= 35 strict floor.
  */
 export function computeGradeWithEndRule(
   totalMarksObtained: number,
   totalMarksMax: number,
   endMarks: number,
   isPractical: boolean
-): Grade | 'NA/Ab' | null {
-  // Theory subjects fail if End < 35
+): string {
   if (!isPractical && endMarks < 35) {
     return 'F';
   }
-  
-  if (totalMarksMax <= 0) {
-    return 'F';
+  if (totalMarksMax <= 0) return 'F';
+  const pct = (totalMarksObtained / totalMarksMax) * 100;
+  for (const item of GRADE_SCALE) {
+    if (pct >= item.min && pct <= item.max) {
+      return item.grade;
+    }
   }
-  
-  return getGradeFromMarks(totalMarksObtained, totalMarksMax);
+  return 'F';
 }
 
 /**
- * Check if a subject is finalized (all required marks entered)
- * Theory: IA, Mid, and End must be filled
- * Practical: IA and End must be filled
+ * Checks if subject has all required marks entered:
+ * Practical: IA != '' AND End != ''
+ * Theory: IA != '' AND Mid != '' AND End != ''
  */
-export function isSubjectFinalized(subject: Subject): boolean {
-  const ia = subject.ia;
-  const end = subject.end;
-  const mid = subject.mid;
-  
-  // All subjects need IA and End filled (non-empty strings)
-  if (ia === '' || end === '') {
-    return false;
+export function isSubjectFinalized(subj: Subject): boolean {
+  const isPrac = subj.is_practical;
+  const ia = String(subj.ia ?? '').trim();
+  const end = String(subj.end ?? '').trim();
+
+  if (ia === '' || end === '') return false;
+  if (!isPrac) {
+    const mid = String(subj.mid ?? '').trim();
+    if (mid === '') return false;
   }
-  
-  // Theory subjects additionally need Mid
-  if (!subject.is_practical) {
-    return mid !== '';
-  }
-  
   return true;
 }
 
 /**
- * Calculate the actual final grade for a finalized subject
+ * Computes the total scaled marks for a subject:
+ * Practical: IA + End
+ * Theory: IA + Mid + (End / 2)
  */
-export function computeFinalGrade(subject: Subject): Grade | 'NA/Ab' | null {
-  if (!isSubjectFinalized(subject)) {
-    return null;
-  }
-  
-  const isPractical = subject.is_practical;
-  const totalMarks = subject.total_marks;
-  
-  // Parse marks
-  const ia = parseFloat(subject.ia) || 0;
-  const end = parseFloat(subject.end) || 0;
-  const mid = !isPractical ? (parseFloat(subject.mid) || 0) : 0;
-  
-  // Calculate total using same formula as SGPA tab
-  let total: number;
-  if (isPractical) {
+export function computeSubjectTotal(subj: Subject, iaVal?: number, midVal?: number, endVal?: number): number {
+  const ia = iaVal ?? (parseFloat(String(subj.ia || '0')) || 0);
+  const end = endVal ?? (parseFloat(String(subj.end || '0')) || 0);
+  const isPrac = subj.is_practical;
+  const totalMax = subj.total_marks || 100;
+
+  let total = 0;
+  if (isPrac) {
     total = ia + end;
   } else {
-    total = ia + mid + (end / 2);
+    const mid = midVal ?? (parseFloat(String(subj.mid || '0')) || 0);
+    total = ia + mid + end / 2;
   }
-  
-  total = Math.min(total, totalMarks);
-  
-  return computeGradeWithEndRule(total, totalMarks, end, isPractical);
+  return Math.max(0, Math.min(total, totalMax));
 }
 
 /**
- * Calculate mark total for a subject
+ * Computes grade for a subject based on its current marks
  */
-export function calculateMarkTotal(subject: Subject): number {
-  const ia = parseFloat(subject.ia) || 0;
-  const end = parseFloat(subject.end) || 0;
-  
-  if (subject.is_practical) {
-    return Math.min(ia + end, subject.total_marks);
-  }
-  
-  const mid = parseFloat(subject.mid) || 0;
-  return Math.min(ia + mid + (end / 2), subject.total_marks);
+export function computeSubjectGrade(subj: Subject): { grade: string; points: number; total: number; isFinal: boolean } {
+  const isFinal = isSubjectFinalized(subj);
+  const total = computeSubjectTotal(subj);
+  const end = parseFloat(String(subj.end || '0')) || 0;
+  const grade = computeGradeWithEndRule(total, subj.total_marks || 100, end, subj.is_practical);
+  return {
+    grade,
+    points: getGradePoint(grade),
+    total,
+    isFinal,
+  };
 }
 
 /**
- * Calculate individual subject grade point with End ≥ 35 rule
+ * Calculates semester SGPA from subjects list
  */
-export function calculateSubjectGradePoint(subject: Subject): number {
-  const isPractical = subject.is_practical;
-  const totalMarks = subject.total_marks;
-  
-  const ia = parseFloat(subject.ia) || 0;
-  const end = parseFloat(subject.end) || 0;
-  const mid = !isPractical ? (parseFloat(subject.mid) || 0) : 0;
-  
-  let total: number;
-  if (isPractical) {
-    total = ia + end;
-  } else {
-    total = ia + mid + (end / 2);
+export function calculateSGPA(subjects: Subject[]): { sgpa: number | null; totalCredits: number } {
+  if (!subjects || subjects.length === 0) return { sgpa: null, totalCredits: 0 };
+
+  let weightedPoints = 0;
+  let totalCredits = 0;
+
+  for (const subj of subjects) {
+    const cr = Number(subj.credits) || 0;
+    const { points } = computeSubjectGrade(subj);
+    weightedPoints += points * cr;
+    totalCredits += cr;
   }
-  
-  total = Math.min(total, totalMarks);
-  
-  const grade = computeGradeWithEndRule(total, totalMarks, end, isPractical);
+
+  if (totalCredits <= 0) return { sgpa: null, totalCredits: 0 };
+  const rawSgpa = weightedPoints / totalCredits;
+  return {
+    sgpa: parseFloat(rawSgpa.toFixed(2)),
+    totalCredits,
+  };
+}
+
+/**
+ * Calculates overall CGPA across all semesters
+ */
+export function calculateCGPA(semesters: Record<string, SemesterData>): { cgpa: number | null; totalCredits: number; countedSemesters: number } {
+  let weightedPoints = 0;
+  let totalCredits = 0;
+  let countedSemesters = 0;
+
+  for (const semKey of Object.keys(semesters)) {
+    const sem = semesters[semKey];
+    if (!sem) continue;
+
+    // Use stored SGPA or derive from subjects
+    let sgpa = sem.sgpa;
+    if (sgpa === undefined || sgpa === null) {
+      if (sem.subjects && sem.subjects.length > 0) {
+        const calc = calculateSGPA(sem.subjects);
+        sgpa = calc.sgpa;
+      }
+    }
+
+    if (sgpa !== undefined && sgpa !== null && !isNaN(sgpa)) {
+      const semCredits = (sem.subjects || []).reduce((acc, s) => acc + (Number(s.credits) || 0), 0);
+      const effectiveCredits = semCredits > 0 ? semCredits : 20; // default 20 credits if not specified
+      weightedPoints += sgpa * effectiveCredits;
+      totalCredits += effectiveCredits;
+      countedSemesters++;
+    }
+  }
+
+  if (totalCredits <= 0 || countedSemesters === 0) {
+    return { cgpa: null, totalCredits: 0, countedSemesters: 0 };
+  }
+
+  return {
+    cgpa: parseFloat((weightedPoints / totalCredits).toFixed(2)),
+    totalCredits,
+    countedSemesters,
+  };
+}
+
+/**
+ * Grade point for a given End mark in SGPA distribution
+ */
+export function gradePointForEnd(
+  ia: number,
+  mid: number,
+  end: number,
+  isPractical: boolean,
+  totalMarks: number = 100
+): number {
+  const total = isPractical ? ia + end : ia + mid + end / 2;
+  const grade = computeGradeWithEndRule(Math.min(total, totalMarks), totalMarks, end, isPractical);
   return getGradePoint(grade);
 }
 
 /**
- * Calculate SGPA for a semester
- * Formula: Σ(grade_point × credits) / total_credits
+ * Minimum End exam mark required to achieve target grade points
  */
-export function calculateSGPA(subjects: Subject[]): number {
-  if (!subjects || subjects.length === 0) {
-    return 0;
-  }
-  
-  let totalWeighted = 0;
-  let totalCredits = 0;
-  
-  for (const subj of subjects) {
-    const credit = subj.credits || 0;
-    const gp = calculateSubjectGradePoint(subj);
-    
-    totalWeighted += gp * credit;
-    totalCredits += credit;
-  }
-  
-  return totalCredits > 0 ? totalWeighted / totalCredits : 0;
-}
-
-/**
- * Calculate CGPA across all semesters
- * Weighted by total credits per semester
- */
-export function calculateCGPA(semesters: { sgpa: number; subjects: Subject[] }[]): number {
-  let weightedSum = 0;
-  let totalCredits = 0;
-  
-  for (const semData of semesters) {
-    const sgpa = semData.sgpa;
-    const semCredits = semData.subjects.reduce((sum, s) => sum + (s.credits || 0), 0);
-    
-    if (semCredits > 0) {
-      weightedSum += sgpa * semCredits;
-      totalCredits += semCredits;
-    } else if (sgpa > 0) {
-      // Fallback for semesters without credits recorded
-      weightedSum += sgpa;
-      totalCredits += 1;
-    }
-  }
-  
-  return totalCredits > 0 ? weightedSum / totalCredits : 0;
-}
-
-/**
- * Calculate minimum End mark needed to reach a specific grade point
- * Matches Python implementation (_plan_min_end_for_grade)
- */
-export function getMinEndForGrade(
-  subject: Subject,
-  targetGp: number
+export function minEndForGrade(
+  ia: number,
+  mid: number,
+  targetGp: number,
+  isPractical: boolean,
+  endMax: number,
+  totalMarks: number = 100
 ): number | null {
-  const candidates = GRADE_SCALE.filter(g => g.points === targetGp && g.grade !== 'NA/Ab');
+  const candidates = GRADE_SCALE.filter((g) => g.points === targetGp);
   if (candidates.length === 0) return null;
 
-  const ia = parseFloat(subject.ia) || 0;
-  const mid = subject.is_practical ? 0 : (parseFloat(subject.mid) || 0);
-  const endMax = subject.end_max;
-  const totalMarks = subject.total_marks;
-
   let bestEnd: number | null = null;
-
-  for (const cand of candidates) {
-    const neededTotal = (cand.min / 100) * totalMarks;
+  for (const c of candidates) {
+    const neededTotal = (c.min / 100) * totalMarks;
     let required: number;
-    if (subject.is_practical) {
+    if (isPractical) {
       required = neededTotal - ia;
     } else {
       required = 2 * (neededTotal - ia - mid);
     }
-
     required = Math.max(0, required);
-    if (!subject.is_practical && required < 35) {
+    if (!isPractical && required < 35) {
       required = 35;
     }
-
     if (required <= endMax) {
       if (bestEnd === null || required < bestEnd) {
         bestEnd = required;
       }
     }
   }
-
   return bestEnd;
 }
 
 /**
- * Port of the Python desktop app's _plan_redistribute algorithm.
- * Distributes required End semester marks across unlocked subjects to achieve target SGPA.
+ * Interactive SGPA redistribution algorithm (from Python implementation)
  */
-export function redistributeTargetMarks(
+export function redistributeSGPATarget(
   subjects: Subject[],
-  targetSgpa: number,
-  lockedIds: Set<string> = new Set()
-): { distributedMarks: Record<string, number>; achievable: boolean; predictedSgpa: number } {
-  const totalCredits = subjects.reduce((sum, s) => sum + (s.credits || 0), 0);
-  if (totalCredits === 0) {
-    return { distributedMarks: {}, achievable: false, predictedSgpa: 0 };
-  }
+  targetSGPA: number,
+  currentState: Record<string, { targetEnd: number; locked: boolean; manual: boolean }>
+): {
+  success: boolean;
+  allocations: Record<string, number>;
+  predictedSGPA: number;
+} {
+  const totalCredits = subjects.reduce((sum, s) => sum + (Number(s.credits) || 0), 0);
+  if (totalCredits === 0) return { success: false, allocations: {}, predictedSGPA: 0 };
 
-  const requiredPoints = targetSgpa * totalCredits;
-  const distributedMarks: Record<string, number> = {};
+  const requiredPoints = targetSGPA * totalCredits;
+  const allocations: Record<string, number> = {};
 
   let lockedPoints = 0;
-  const unlocked: Subject[] = [];
-
-  subjects.forEach((subj, idx) => {
-    const sId = subj.id || String(idx);
-    const isLocked = lockedIds.has(sId) || isSubjectFinalized(subj);
-
-    if (isLocked) {
-      const endVal = parseFloat(subj.end) || 0;
-      distributedMarks[sId] = endVal;
-      const gp = calculateSubjectGradePoint({ ...subj, end: String(endVal) });
-      lockedPoints += gp * (subj.credits || 0);
-    } else {
-      unlocked.push(subj);
-      distributedMarks[sId] = 0;
-    }
-  });
-
-  const remainingPoints = requiredPoints - lockedPoints;
-  if (remainingPoints <= 0) {
-    return {
-      distributedMarks,
-      achievable: true,
-      predictedSgpa: calculateSGPA(subjects.map((s, idx) => ({
-        ...s,
-        end: String(distributedMarks[s.id || String(idx)] || 0),
-      }))),
+  for (const s of subjects) {
+    const isFinal = isSubjectFinalized(s);
+    const st = currentState[s.id] || {
+      targetEnd: isFinal ? parseFloat(String(s.end || '0')) || 0 : 0,
+      locked: isFinal,
+      manual: isFinal,
     };
+
+    if (st.locked || st.manual || isFinal) {
+      const endVal = isFinal ? parseFloat(String(s.end || '0')) || 0 : st.targetEnd;
+      allocations[s.id] = endVal;
+      const gp = gradePointForEnd(
+        parseFloat(String(s.ia || '0')) || 0,
+        parseFloat(String(s.mid || '0')) || 0,
+        endVal,
+        s.is_practical,
+        s.total_marks || 100
+      );
+      lockedPoints += gp * (Number(s.credits) || 0);
+    }
   }
 
-  // Sort unlocked subjects by highest credit first
-  unlocked.sort((a, b) => (b.credits || 0) - (a.credits || 0));
+  const remainingPoints = requiredPoints - lockedPoints;
+  const unlocked = subjects.filter((s) => {
+    const isFinal = isSubjectFinalized(s);
+    const st = currentState[s.id];
+    return !isFinal && (!st || (!st.locked && !st.manual));
+  });
+
+  // Sort unlocked descending by credits
+  unlocked.sort((a, b) => (Number(b.credits) || 0) - (Number(a.credits) || 0));
 
   const assignedGp: Record<string, number> = {};
-  unlocked.forEach((s, idx) => {
-    assignedGp[s.id || String(idx)] = 0;
-  });
+  for (const s of unlocked) assignedGp[s.id] = 0;
+
+  const maxGp: Record<string, number> = {};
+  for (const s of unlocked) {
+    maxGp[s.id] = gradePointForEnd(
+      parseFloat(String(s.ia || '0')) || 0,
+      parseFloat(String(s.mid || '0')) || 0,
+      s.end_max || (s.is_practical ? 50 : 100),
+      s.is_practical,
+      s.total_marks || 100
+    );
+  }
 
   let totalAssigned = 0;
   let changed = true;
-
   while (totalAssigned < remainingPoints && changed) {
     changed = false;
     for (const s of unlocked) {
-      const sId = s.id || String(unlocked.indexOf(s));
       if (totalAssigned >= remainingPoints) break;
-
-      const current = assignedGp[sId];
+      const cur = assignedGp[s.id];
       let nextGp: number | null = null;
-
-      for (let gp = current + 1; gp <= 10; gp++) {
-        const minEnd = getMinEndForGrade(s, gp);
-        if (minEnd !== null && minEnd <= s.end_max) {
+      for (let gp = cur + 1; gp <= maxGp[s.id]; gp++) {
+        const minEnd = minEndForGrade(
+          parseFloat(String(s.ia || '0')) || 0,
+          parseFloat(String(s.mid || '0')) || 0,
+          gp,
+          s.is_practical,
+          s.end_max || (s.is_practical ? 50 : 100),
+          s.total_marks || 100
+        );
+        if (minEnd !== null && minEnd <= (s.end_max || 100)) {
           nextGp = gp;
           break;
         }
       }
-
       if (nextGp !== null) {
-        totalAssigned -= current * (s.credits || 0);
-        assignedGp[sId] = nextGp;
-        totalAssigned += nextGp * (s.credits || 0);
+        totalAssigned -= cur * (Number(s.credits) || 0);
+        assignedGp[s.id] = nextGp;
+        totalAssigned += nextGp * (Number(s.credits) || 0);
         changed = true;
       }
     }
   }
 
-  const achievable = totalAssigned >= remainingPoints;
+  for (const s of unlocked) {
+    const gp = assignedGp[s.id];
+    const end = minEndForGrade(
+      parseFloat(String(s.ia || '0')) || 0,
+      parseFloat(String(s.mid || '0')) || 0,
+      gp,
+      s.is_practical,
+      s.end_max || (s.is_practical ? 50 : 100),
+      s.total_marks || 100
+    );
+    allocations[s.id] = Math.max(0, end ?? 0);
+  }
 
-  unlocked.forEach((s) => {
-    const sId = s.id || String(unlocked.indexOf(s));
-    const gp = assignedGp[sId];
-    const minEnd = getMinEndForGrade(s, gp);
-    distributedMarks[sId] = Math.max(0, Math.ceil(minEnd || 0));
-  });
+  // Compute final achieved SGPA
+  let finalPoints = 0;
+  for (const s of subjects) {
+    const endVal = allocations[s.id] ?? 0;
+    const gp = gradePointForEnd(
+      parseFloat(String(s.ia || '0')) || 0,
+      parseFloat(String(s.mid || '0')) || 0,
+      endVal,
+      s.is_practical,
+      s.total_marks || 100
+    );
+    finalPoints += gp * (Number(s.credits) || 0);
+  }
 
-  const predictedSubjects = subjects.map((s, idx) => ({
-    ...s,
-    end: String(distributedMarks[s.id || String(idx)] ?? (parseFloat(s.end) || 0)),
-  }));
+  const predictedSGPA = parseFloat((finalPoints / totalCredits).toFixed(2));
+  const success = totalAssigned >= remainingPoints || predictedSGPA >= targetSGPA;
 
-  const predictedSgpa = calculateSGPA(predictedSubjects);
-
-  return { distributedMarks, achievable, predictedSgpa };
+  return {
+    success,
+    allocations,
+    predictedSGPA,
+  };
 }

@@ -1,35 +1,10 @@
-/**
- * Loading Spinner Component
- * Professional animated spinner with glass effect
- */
+import { Loader2 } from 'lucide-react';
 
-import React from 'react';
-import { cn } from '../utils/cn';
-
-interface LoadingSpinnerProps {
-  className?: string;
-  size?: 'sm' | 'md' | 'lg';
-}
-
-export const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({
-  className,
-  size = 'md',
-}) => {
-  const sizeClasses = {
-    sm: 'w-4 h-4',
-    md: 'w-8 h-8',
-    lg: 'w-12 h-12',
-  };
-
+export function LoadingSpinner({ label = 'Loading...' }: { label?: string }) {
   return (
-    <div className={cn('flex items-center justify-center', className)}>
-      <div
-        className={cn(
-          'animate-spin rounded-full border-2 border-t-primary border-r-transparent border-b-transparent',
-          sizeClasses[size],
-          'border-opacity-50'
-        )}
-      />
+    <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
+      <Loader2 className="w-8 h-8 animate-spin text-cyan-500" />
+      <span className="text-sm font-medium">{label}</span>
     </div>
   );
-};
+}

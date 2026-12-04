@@ -1,361 +1,298 @@
-import { useEffect, useState, useCallback } from 'react';
-import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../config/firebase';
-import type { UserData, Semester, Subject, UserSettings } from '../types';
-import { calculateSGPA, computeFinalGrade, calculateSubjectGradePoint } from '../utils/gradeCalc';
+import { AppStateData, UserProfile, Subject } from '../types';
+import { calculateSGPA } from '../utils/gradeCalc';
 
-const DEFAULT_GUEST_DATA: UserData = {
-  uid: 'guest-user',
-  profile: {
-    email: 'guest@student.edu',
-    displayName: 'Guest Student',
+const DEFAULT_SUBJECTS: Subject[] = [
+  {
+    id: 'sub-1',
+    name: 'Mathematics I',
+    credits: 4,
+    total_marks: 100,
+    is_practical: false,
+    ia_max: 25,
+    mid_max: 25,
+    end_max: 100,
+    ia: '22',
+    mid: '20',
+    end: '78',
   },
-  settings: {
-    appearanceMode: 'dark',
-    uiScale: 1.0,
-    lastOpenedSubject: '1',
+  {
+    id: 'sub-2',
+    name: 'Computer Programming',
+    credits: 4,
+    total_marks: 100,
+    is_practical: false,
+    ia_max: 25,
+    mid_max: 25,
+    end_max: 100,
+    ia: '24',
+    mid: '22',
+    end: '85',
   },
+  {
+    id: 'sub-3',
+    name: 'Programming Lab',
+    credits: 2,
+    total_marks: 100,
+    is_practical: true,
+    ia_max: 50,
+    mid_max: 0,
+    end_max: 50,
+    ia: '45',
+    mid: '',
+    end: '42',
+  },
+  {
+    id: 'sub-4',
+    name: 'Engineering Physics',
+    credits: 3,
+    total_marks: 100,
+    is_practical: false,
+    ia_max: 25,
+    mid_max: 25,
+    end_max: 100,
+    ia: '18',
+    mid: '19',
+    end: '65',
+  },
+];
+
+const INITIAL_DATA: AppStateData = {
   semesters: {
     '1': {
-      id: '1',
       sgpa: 9.15,
-      subjects: [
-        { id: '1', name: 'Data Structures & Algorithms', credits: 4, is_practical: false, total_marks: 100, ia_max: 20, mid_max: 30, end_max: 50, ia: '18', mid: '26', end: '45', grade: 'O', grade_point: 10, finalized: true },
-        { id: '2', name: 'Database Management Systems', credits: 4, is_practical: false, total_marks: 100, ia_max: 20, mid_max: 30, end_max: 50, ia: '16', mid: '24', end: '42', grade: 'A+', grade_point: 9, finalized: true },
-        { id: '3', name: 'Operating Systems', credits: 4, is_practical: false, total_marks: 100, ia_max: 20, mid_max: 30, end_max: 50, ia: '15', mid: '23', end: '40', grade: 'A+', grade_point: 9, finalized: true },
-        { id: '4', name: 'DSA Lab', credits: 2, is_practical: true, total_marks: 50, ia_max: 15, mid_max: 0, end_max: 35, ia: '14', mid: '0', end: '32', grade: 'O', grade_point: 10, finalized: true },
-      ],
+      subjects: DEFAULT_SUBJECTS,
     },
     '2': {
-      id: '2',
-      sgpa: 8.85,
-      subjects: [
-        { id: '5', name: 'Computer Networks', credits: 4, is_practical: false, total_marks: 100, ia_max: 20, mid_max: 30, end_max: 50, ia: '17', mid: '25', end: '44', grade: 'A+', grade_point: 9, finalized: true },
-        { id: '6', name: 'Software Engineering', credits: 4, is_practical: false, total_marks: 100, ia_max: 20, mid_max: 30, end_max: 50, ia: '16', mid: '24', end: '41', grade: 'A+', grade_point: 9, finalized: true },
-        { id: '7', name: 'Networks Lab', credits: 2, is_practical: true, total_marks: 50, ia_max: 15, mid_max: 0, end_max: 35, ia: '13', mid: '0', end: '30', grade: 'A+', grade_point: 9, finalized: true },
-      ],
+      sgpa: 8.8,
+      subjects: [],
     },
+    '3': {
+      sgpa: null,
+      subjects: [],
+    },
+    '4': {
+      sgpa: null,
+      subjects: [],
+    },
+    '5': {
+      sgpa: null,
+      subjects: [],
+    },
+    '6': {
+      sgpa: null,
+      subjects: [],
+    },
+    '7': {
+      sgpa: null,
+      subjects: [],
+    },
+    '8': {
+      sgpa: null,
+      subjects: [],
+    },
+  },
+  settings: {
+    appearance_mode: 'Dark',
+    last_selected_semester: '1',
+    target_cgpa: 9.0,
   },
 };
 
-export function useUserData(userId: string | null | undefined) {
-  const [userData, setUserData] = useState<UserData>(DEFAULT_GUEST_DATA);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+export function useUserData(user: UserProfile | null) {
+  const [data, setData] = useState<AppStateData>(() => {
+    if (!user) return INITIAL_DATA;
+    try {
+      const cached = localStorage.getItem(`academic_data_${user.uid}`);
+      return cached ? JSON.parse(cached) : INITIAL_DATA;
+    } catch {
+      return INITIAL_DATA;
+    }
+  });
 
-  // Load data on userId change
+  const [loading, setLoading] = useState<boolean>(true);
+  const [saving, setSaving] = useState<boolean>(false);
+  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Sync with Firestore on mount or user change
   useEffect(() => {
-    if (!userId) {
-      setUserData({
-        profile: { email: '', displayName: '' },
-        settings: { appearanceMode: 'dark', uiScale: 1.0, lastOpenedSubject: '1' },
-        semesters: {},
-      });
+    if (!user) {
       setLoading(false);
       return;
     }
 
-    if (userId === 'guest-user') {
-      const saved = localStorage.getItem('guest_user_data');
-      if (saved) {
-        try {
-          setUserData(JSON.parse(saved));
-          setLoading(false);
-          return;
-        } catch (e) {
-          console.warn('Failed to parse guest data from localStorage', e);
-        }
-      }
-      setUserData(DEFAULT_GUEST_DATA);
-      localStorage.setItem('guest_user_data', JSON.stringify(DEFAULT_GUEST_DATA));
-      setLoading(false);
-      return;
-    }
+    let isMounted = true;
 
-    // Check local storage first for instantaneous load
-    const cached = localStorage.getItem(`user_data_${userId}`);
-    if (cached) {
-      try {
-        setUserData(JSON.parse(cached));
+    async function loadRemoteData() {
+      if (user?.isGuest) {
         setLoading(false);
-      } catch (e) {}
-    } else {
-      setLoading(false);
-    }
-
-    // Safety timeout: ensure loading never gets stuck
-    const safetyTimer = setTimeout(() => {
-      setLoading(false);
-    }, 800);
-
-    // Authenticated Firebase / Firestore Sync in background
-    try {
-      const userDocRef = doc(db, 'users', userId);
-      const unsubscribe = onSnapshot(
-        userDocRef,
-        (docSnap: any) => {
-          clearTimeout(safetyTimer);
-          if (docSnap.exists()) {
-            const data = docSnap.data() as UserData;
-            setUserData({ ...data, uid: userId });
-            localStorage.setItem(`user_data_${userId}`, JSON.stringify(data));
-          } else {
-            // First time - initialize with template
-            const initData: UserData = {
-              ...DEFAULT_GUEST_DATA,
-              uid: userId,
-              profile: { email: `${userId}@student.edu`, displayName: userId },
-            };
-            setUserData(initData);
-            setDoc(userDocRef, initData).catch(() => {});
-          }
-          setLoading(false);
-        },
-        (err: any) => {
-          clearTimeout(safetyTimer);
-          console.warn('Firestore offline/permission fallback to local storage:', err);
-          setLoading(false);
-        }
-      );
-      return () => {
-        clearTimeout(safetyTimer);
-        unsubscribe();
-      };
-    } catch (e) {
-      clearTimeout(safetyTimer);
-      console.warn('Firebase init error, using local data:', e);
-      setLoading(false);
-    }
-  }, [userId]);
-
-  // Persist helper
-  const persistUserData = useCallback((updated: UserData) => {
-    setUserData(updated);
-    if (!userId || userId === 'guest-user') {
-      localStorage.setItem('guest_user_data', JSON.stringify(updated));
-    } else {
-      localStorage.setItem(`user_data_${userId}`, JSON.stringify(updated));
-      try {
-        const userDocRef = doc(db, 'users', userId);
-        setDoc(userDocRef, updated, { merge: true }).catch(() => {});
-      } catch (e) {}
-    }
-  }, [userId]);
-
-  // Mutation: Update marks
-  const updateSubjectMarks = useCallback((
-    semId: string,
-    subjectId: string,
-    field: 'ia' | 'mid' | 'end',
-    val: string
-  ) => {
-    setUserData((prev) => {
-      const sem = prev.semesters[semId];
-      if (!sem) return prev;
-
-      const updatedSubjects = sem.subjects.map((subj, idx) => {
-        const sId = subj.id || String(idx);
-        if (sId !== subjectId) return subj;
-
-        const updatedSubject: Subject = { ...subj, [field]: val };
-        updatedSubject.grade = computeFinalGrade(updatedSubject);
-        updatedSubject.grade_point = calculateSubjectGradePoint(updatedSubject);
-        return updatedSubject;
-      });
-
-      const newSgpa = calculateSGPA(updatedSubjects);
-
-      const nextData: UserData = {
-        ...prev,
-        semesters: {
-          ...prev.semesters,
-          [semId]: {
-            ...sem,
-            sgpa: Number(newSgpa.toFixed(2)),
-            subjects: updatedSubjects,
-          },
-        },
-      };
-
-      persistUserData(nextData);
-      return nextData;
-    });
-  }, [persistUserData]);
-
-  // Mutation: Add subject
-  const addSubject = useCallback((semId: string, newSubj: Omit<Subject, 'id'>) => {
-    setUserData((prev) => {
-      const sem = prev.semesters[semId] || { id: semId, sgpa: 0, subjects: [] };
-      const id = String(Date.now());
-      const fullSubject: Subject = {
-        ...newSubj,
-        id,
-        grade: computeFinalGrade(newSubj as Subject),
-        grade_point: calculateSubjectGradePoint(newSubj as Subject),
-      };
-
-      const subjects = [...sem.subjects, fullSubject];
-      const sgpa = calculateSGPA(subjects);
-
-      const nextData: UserData = {
-        ...prev,
-        semesters: {
-          ...prev.semesters,
-          [semId]: {
-            ...sem,
-            sgpa: Number(sgpa.toFixed(2)),
-            subjects,
-          },
-        },
-      };
-
-      persistUserData(nextData);
-      return nextData;
-    });
-  }, [persistUserData]);
-
-  // Mutation: Delete subject
-  const deleteSubject = useCallback((semId: string, subjectId: string) => {
-    setUserData((prev) => {
-      const sem = prev.semesters[semId];
-      if (!sem) return prev;
-
-      const subjects = sem.subjects.filter((s, idx) => (s.id || String(idx)) !== subjectId);
-      const sgpa = calculateSGPA(subjects);
-
-      const nextData: UserData = {
-        ...prev,
-        semesters: {
-          ...prev.semesters,
-          [semId]: {
-            ...sem,
-            sgpa: Number(sgpa.toFixed(2)),
-            subjects,
-          },
-        },
-      };
-
-      persistUserData(nextData);
-      return nextData;
-    });
-  }, [persistUserData]);
-
-  // Mutation: Add semester
-  const addSemester = useCallback((semId: string) => {
-    setUserData((prev) => {
-      if (prev.semesters[semId]) return prev;
-      const nextData: UserData = {
-        ...prev,
-        settings: {
-          ...prev.settings,
-          lastOpenedSubject: semId,
-        },
-        semesters: {
-          ...prev.semesters,
-          [semId]: {
-            id: semId,
-            sgpa: 0,
-            subjects: [],
-          },
-        },
-      };
-      persistUserData(nextData);
-      return nextData;
-    });
-  }, [persistUserData]);
-
-  // Mutation: Delete semester
-  const deleteSemester = useCallback((semId: string) => {
-    setUserData((prev) => {
-      const remaining = { ...prev.semesters };
-      delete remaining[semId];
-      const remainingKeys = Object.keys(remaining);
-      const nextActive = remainingKeys.length > 0 ? remainingKeys[0] : '1';
-
-      const nextData: UserData = {
-        ...prev,
-        settings: {
-          ...prev.settings,
-          lastOpenedSubject: nextActive,
-        },
-        semesters: remaining,
-      };
-      persistUserData(nextData);
-      return nextData;
-    });
-  }, [persistUserData]);
-
-  // Mutation: Update semester SGPA directly (e.g. from CGPA tab)
-  const updateSemesterSgpa = useCallback((semId: string, sgpa: number) => {
-    setUserData((prev) => {
-      const sem = prev.semesters[semId] || { id: semId, sgpa: 0, subjects: [] };
-      const nextData: UserData = {
-        ...prev,
-        semesters: {
-          ...prev.semesters,
-          [semId]: {
-            ...sem,
-            sgpa: Number(sgpa.toFixed(2)),
-          },
-        },
-      };
-      persistUserData(nextData);
-      return nextData;
-    });
-  }, [persistUserData]);
-
-  // Mutation: Update Settings
-  const updateSettings = useCallback((newSettings: Partial<UserSettings>) => {
-    setUserData((prev) => {
-      const nextData: UserData = {
-        ...prev,
-        settings: {
-          ...prev.settings,
-          ...newSettings,
-        },
-      };
-      persistUserData(nextData);
-      return nextData;
-    });
-  }, [persistUserData]);
-
-  // Export JSON
-  const exportData = useCallback((): string => {
-    return JSON.stringify(userData, null, 2);
-  }, [userData]);
-
-  // Import JSON
-  const importData = useCallback((jsonStr: string): boolean => {
-    try {
-      const parsed = JSON.parse(jsonStr) as UserData;
-      if (parsed.semesters) {
-        persistUserData(parsed);
-        return true;
+        return;
       }
-    } catch (e) {
-      console.error('Failed to import user data JSON', e);
-    }
-    return false;
-  }, [persistUserData]);
 
-  // Reset to sample data
-  const resetData = useCallback(() => {
-    persistUserData(DEFAULT_GUEST_DATA);
-  }, [persistUserData]);
+      try {
+        const userDocRef = doc(db, 'userdata', user!.uid);
+        const snap = await getDoc(userDocRef);
+        if (snap.exists() && isMounted) {
+          const remoteData = snap.data() as AppStateData;
+          setData(remoteData);
+          localStorage.setItem(`academic_data_${user!.uid}`, JSON.stringify(remoteData));
+        } else if (isMounted) {
+          // Initialize remote data
+          await setDoc(userDocRef, INITIAL_DATA);
+        }
+      } catch (err) {
+        console.warn('Failed to load from Firestore, using cached/initial data', err);
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    }
+
+    loadRemoteData();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [user]);
+
+  // Debounced auto-save (500ms debounce like Python desktop app)
+  const persistData = useCallback(
+    (nextData: AppStateData) => {
+      if (!user) return;
+      // Local immediate cache
+      localStorage.setItem(`academic_data_${user.uid}`, JSON.stringify(nextData));
+
+      if (user.isGuest) return;
+
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+
+      setSaving(true);
+      debounceTimerRef.current = setTimeout(async () => {
+        try {
+          const userDocRef = doc(db, 'userdata', user.uid);
+          await setDoc(userDocRef, nextData);
+        } catch (err) {
+          console.warn('Auto-save to Firestore failed', err);
+        } finally {
+          setSaving(false);
+        }
+      }, 500);
+    },
+    [user]
+  );
+
+  const updateSemesterSGPA = useCallback(
+    (semKey: string, sgpa: number | null) => {
+      setData((prev) => {
+        const updated = {
+          ...prev,
+          semesters: {
+            ...prev.semesters,
+            [semKey]: {
+              ...prev.semesters[semKey],
+              sgpa,
+              subjects: prev.semesters[semKey]?.subjects || [],
+            },
+          },
+        };
+        persistData(updated);
+        return updated;
+      });
+    },
+    [persistData]
+  );
+
+  const updateSemesterSubjects = useCallback(
+    (semKey: string, subjects: Subject[]) => {
+      setData((prev) => {
+        // Auto-calculate new SGPA from subjects
+        const calc = calculateSGPA(subjects);
+        const updated = {
+          ...prev,
+          semesters: {
+            ...prev.semesters,
+            [semKey]: {
+              ...prev.semesters[semKey],
+              subjects,
+              sgpa: calc.sgpa,
+            },
+          },
+        };
+        persistData(updated);
+        return updated;
+      });
+    },
+    [persistData]
+  );
+
+  const updateSubjectMarks = useCallback(
+    (semKey: string, subjectId: string, marks: { ia?: string; mid?: string; end?: string }) => {
+      setData((prev) => {
+        const sem = prev.semesters[semKey];
+        if (!sem) return prev;
+
+        const subjects = sem.subjects.map((s) => {
+          if (s.id !== subjectId) return s;
+          return {
+            ...s,
+            ia: marks.ia !== undefined ? marks.ia : s.ia,
+            mid: marks.mid !== undefined ? marks.mid : s.mid,
+            end: marks.end !== undefined ? marks.end : s.end,
+          };
+        });
+
+        const calc = calculateSGPA(subjects);
+        const updated = {
+          ...prev,
+          semesters: {
+            ...prev.semesters,
+            [semKey]: {
+              ...sem,
+              subjects,
+              sgpa: calc.sgpa,
+            },
+          },
+        };
+        persistData(updated);
+        return updated;
+      });
+    },
+    [persistData]
+  );
+
+  const updateSettings = useCallback(
+    (partialSettings: Partial<AppStateData['settings']>) => {
+      setData((prev) => {
+        const updated = {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            ...partialSettings,
+          },
+        };
+        persistData(updated);
+        return updated;
+      });
+    },
+    [persistData]
+  );
+
+  const clearAllData = useCallback(() => {
+    setData(INITIAL_DATA);
+    persistData(INITIAL_DATA);
+  }, [persistData]);
 
   return {
-    userData,
+    data,
     loading,
-    error,
+    saving,
+    updateSemesterSGPA,
+    updateSemesterSubjects,
     updateSubjectMarks,
-    addSubject,
-    deleteSubject,
-    addSemester,
-    deleteSemester,
-    updateSemesterSgpa,
     updateSettings,
-    exportData,
-    importData,
-    resetData,
+    clearAllData,
   };
 }

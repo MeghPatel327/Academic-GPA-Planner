@@ -1,53 +1,44 @@
-/**
- * Error Boundary Component
- * Catches JavaScript errors and displays fallback UI
- */
-
 import React from 'react';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
 
-interface ErrorBoundaryProps {
-  children: React.ReactNode;
-}
-
-interface ErrorBoundaryState {
+interface State {
   hasError: boolean;
-  error?: Error;
+  error: Error | null;
 }
 
-export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  constructor(props: ErrorBoundaryProps) {
+export class ErrorBoundary extends React.Component<{ children: React.ReactNode }, State> {
+  constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, error: null };
   }
 
-  static getDerivedStateFromError(error: Error) {
+  static getDerivedStateFromError(error: Error): State {
     return { hasError: true, error };
-  }
-
-  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
-    console.error('Error caught by boundary:', error, errorInfo);
   }
 
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-background p-4">
-          <div className="max-w-md w-full glass-dark rounded-xl p-6 shadow-lg text-center">
-            <h2 className="text-xl font-bold mb-4 text-danger-500">Something went wrong</h2>
-            <p className="text-secondary mb-4">
-              An unexpected error occurred. Please refresh the page or try again later.
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="glass-card max-w-md w-full p-6 text-center space-y-4">
+            <div className="mx-auto w-12 h-12 rounded-full bg-rose-500/15 text-rose-400 flex items-center justify-center">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <h2 className="text-lg font-bold">Something went wrong</h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {this.state.error?.message || 'An unexpected rendering error occurred.'}
             </p>
             <button
               onClick={() => window.location.reload()}
-              className="px-4 py-2 bg-primary text-white rounded-lg hover:opacity-90 transition"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium transition-colors"
             >
-              Refresh Page
+              <RotateCcw className="w-4 h-4" />
+              Reload App
             </button>
           </div>
         </div>
       );
     }
-
     return this.props.children;
   }
 }

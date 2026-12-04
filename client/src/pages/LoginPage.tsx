@@ -1,263 +1,129 @@
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { signInWithUsername, signUpWithUsername, signInAsGuest, AuthSession } from '../utils/userAuth';
+import { GraduationCap, User, Lock, ArrowRight, Sparkles, Loader2 } from 'lucide-react';
+import { loginWithUsername, loginAsGuest } from '../utils/auth';
+import { UserProfile } from '../types';
 
 interface LoginPageProps {
-  onLoginSuccess: (session: AuthSession) => void;
-  currentTheme: 'dark' | 'light';
-  onThemeChange: (theme: 'dark' | 'light') => void;
+  onLogin: (user: UserProfile) => void;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({
-  onLoginSuccess,
-  currentTheme,
-  onThemeChange,
-}) => {
-  const [isSignUp, setIsSignUp] = useState(false);
+export function LoginPage({ onLogin }: LoginPageProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setSuccessMsg(null);
-
-    if (!username.trim() || !password) {
-      setError('Please fill in all fields.');
-      return;
-    }
-
-    if (isSignUp && password !== confirmPassword) {
-      setError('Passwords do not match.');
-      return;
-    }
-
+    setError('');
     setLoading(true);
-
     try {
-      if (isSignUp) {
-        const res = await signUpWithUsername(username, password);
-        if (res.success && res.user) {
-          setSuccessMsg('Account created successfully! Logging you in...');
-          setTimeout(() => {
-            onLoginSuccess(res.user!);
-          }, 600);
-        } else {
-          setError(res.error || 'Failed to create account.');
-        }
-      } else {
-        const res = await signInWithUsername(username, password);
-        if (res.success && res.user) {
-          onLoginSuccess(res.user);
-        } else {
-          setError(res.error || 'Failed to sign in.');
-        }
-      }
-    } catch (err: any) {
-      setError(err?.message || 'An unexpected error occurred.');
+      const profile = await loginWithUsername(username, password);
+      onLogin(profile);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
       setLoading(false);
     }
   };
 
   const handleGuest = () => {
-    const session = signInAsGuest();
-    onLoginSuccess(session);
+    const guest = loginAsGuest();
+    onLogin(guest);
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden transition-colors duration-300">
-      {/* Background glow accents */}
-      <div className="absolute top-1/4 left-1/4 w-80 h-80 rounded-full bg-purple-600/10 blur-3xl pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/4 w-80 h-80 rounded-full bg-blue-600/10 blur-3xl pointer-events-none" />
-
-      {/* Floating Theme Switcher */}
-      <div className="absolute top-6 right-6 z-20">
-        <button
-          onClick={() => onThemeChange(currentTheme === 'dark' ? 'light' : 'dark')}
-          className="px-3.5 py-2 rounded-xl glass text-xs font-semibold flex items-center gap-2 hover:opacity-90 transition shadow-lg"
-          title={`Switch to ${currentTheme === 'dark' ? 'White Light' : 'Black Dark'} mode`}
-        >
-          <span>{currentTheme === 'dark' ? '☀️' : '🌙'}</span>
-          <span>{currentTheme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
-        </button>
-      </div>
-
-      <div className="w-full max-w-md relative z-10">
-        {/* Brand Header */}
-        <div className="text-center mb-6">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-purple-600 via-indigo-600 to-blue-500 flex items-center justify-center text-3xl shadow-xl shadow-purple-600/25 mb-3">
-            🎓
+    <div className="min-h-screen flex items-center justify-center p-4">
+      <div className="glass-card w-full max-w-md p-8 space-y-6">
+        <div className="text-center space-y-2">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-600 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-purple-500/25">
+            <GraduationCap className="w-8 h-8" />
           </div>
-          <h1 className="text-3xl font-extrabold tracking-tight">
-            Academic GPA Planner
-          </h1>
-          <p className="text-xs text-secondary mt-1">
-            Calculate, track, and optimize your university grades
+          <h1 className="text-2xl font-bold tracking-tight">Academic GPA Planner</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Track grades, plan target SGPAs, and get AI study advice.
           </p>
         </div>
 
-        {/* Glassmorphic Auth Card */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="glass-dark rounded-3xl p-6 sm:p-8 shadow-2xl border"
-        >
-          {/* Sign In vs Create Account Toggle */}
-          <div className="flex bg-black/10 dark:bg-white/5 p-1 rounded-xl mb-6">
-            <button
-              type="button"
-              onClick={() => {
-                setIsSignUp(false);
-                setError(null);
-                setSuccessMsg(null);
-              }}
-              className={`flex-1 py-2 text-xs font-bold rounded-lg transition ${
-                !isSignUp
-                  ? 'bg-purple-600 text-white shadow-md'
-                  : 'text-secondary hover:text-foreground'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setIsSignUp(true);
-                setError(null);
-                setSuccessMsg(null);
-              }}
-              className={`flex-1 py-2 text-xs font-bold rounded-lg transition ${
-                isSignUp
-                  ? 'bg-purple-600 text-white shadow-md'
-                  : 'text-secondary hover:text-foreground'
-              }`}
-            >
-              Create Account
-            </button>
+        {error && (
+          <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-medium text-center">
+            {error}
           </div>
+        )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Username Field */}
-            <div>
-              <label className="block text-xs font-semibold mb-1.5">
-                Username
-              </label>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Username
+            </label>
+            <div className="relative">
+              <User className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 required
-                autoComplete="username"
-                placeholder="e.g. student_2024"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl glass border focus:border-purple-500 focus:outline-none text-sm font-medium transition"
+                placeholder="Enter username"
+                className="w-full glass-input pl-9"
               />
             </div>
+          </div>
 
-            {/* Password Field */}
-            <div>
-              <label className="block text-xs font-semibold mb-1.5">
-                Password
-              </label>
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Password
+            </label>
+            <div className="relative">
+              <Lock className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="password"
                 required
-                autoComplete={isSignUp ? 'new-password' : 'current-password'}
-                placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl glass border focus:border-purple-500 focus:outline-none text-sm font-medium transition"
+                placeholder="Enter password"
+                className="w-full glass-input pl-9"
               />
             </div>
-
-            {/* Confirm Password (only on Sign Up) */}
-            <AnimatePresence>
-              {isSignUp && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                >
-                  <label className="block text-xs font-semibold mb-1.5">
-                    Confirm Password
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    autoComplete="new-password"
-                    placeholder="••••••••"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl glass border focus:border-purple-500 focus:outline-none text-sm font-medium transition"
-                  />
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* Error Message */}
-            {error && (
-              <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs font-medium">
-                {error}
-              </div>
-            )}
-
-            {/* Success Message */}
-            {successMsg && (
-              <div className="p-3 bg-green-500/10 border border-green-500/30 rounded-xl text-green-400 text-xs font-medium">
-                {successMsg}
-              </div>
-            )}
-
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-500 font-bold text-white text-sm shadow-lg shadow-purple-600/25 transition disabled:opacity-50"
-            >
-              {loading ? (
-                <div className="w-5 h-5 mx-auto border-2 border-white border-t-transparent rounded-full animate-spin" />
-              ) : isSignUp ? (
-                'Create Account & Enter'
-              ) : (
-                'Sign In to Planner'
-              )}
-            </button>
-          </form>
-
-          {/* Divider */}
-          <div className="my-5 flex items-center">
-            <div className="flex-1 h-px bg-white/10 dark:bg-white/10" />
-            <span className="px-3 text-[11px] text-secondary uppercase font-semibold">
-              or
-            </span>
-            <div className="flex-1 h-px bg-white/10 dark:bg-white/10" />
           </div>
 
-          {/* Guest Demo Button */}
           <button
-            type="button"
-            onClick={handleGuest}
+            type="submit"
             disabled={loading}
-            className="w-full py-2.5 rounded-xl glass border hover:bg-white/10 text-xs font-bold transition flex items-center justify-center gap-2"
+            className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-purple-600 to-cyan-600 hover:from-purple-500 hover:to-cyan-500 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-purple-500/20 transition-all disabled:opacity-60"
           >
-            <span>⚡</span>
-            <span>Explore as Guest (No Password Required)</span>
+            {loading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Signing in...
+              </>
+            ) : (
+              <>
+                Sign In / Register
+                <ArrowRight className="w-4 h-4" />
+              </>
+            )}
           </button>
+        </form>
 
-          <p className="mt-5 text-[11px] text-secondary text-center">
-            User credentials and grades securely stored in Firebase Firestore.
-          </p>
-        </motion.div>
-
-        {/* Footer */}
-        <div className="text-center mt-6 text-xs text-secondary">
-          © 2026 Academic GPA Planner. Built with 2-color glassmorphism.
+        <div className="relative flex items-center py-1">
+          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+          <span className="shrink mx-3 text-xs text-slate-400">or</span>
+          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
         </div>
+
+        <button
+          type="button"
+          onClick={handleGuest}
+          className="w-full py-2.5 px-4 rounded-xl glass-panel hover:bg-slate-200/70 dark:hover:bg-slate-800/80 font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+        >
+          <Sparkles className="w-4 h-4 text-cyan-400" />
+          Continue as Guest (Local Demo)
+        </button>
+
+        <p className="text-[11px] text-center text-slate-400">
+          New usernames are registered automatically in Firestore.
+        </p>
       </div>
     </div>
   );
-};
+}

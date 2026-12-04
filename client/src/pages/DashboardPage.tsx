@@ -1,214 +1,150 @@
-/**
- * Dashboard Page Component
- * Overview of CGPA, semesters, and quick stats
- */
-
-import React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import { calculateCGPA } from '../utils/gradeCalc';
-import type { UserData } from '../types';
+import { useNavigate } from 'react-router-dom';
+import { TrendingUp, BookOpen, Award, Target, ChevronRight } from 'lucide-react';
+import { AppStateData } from '../types';
+import { calculateCGPA, calculateSGPA } from '../utils/gradeCalc';
+import { cn } from '../utils/cn';
 
 interface DashboardPageProps {
-  userData?: UserData;
+  data: AppStateData;
+  activeSemester: string;
+  onSelectSemester: (sem: string) => void;
 }
 
-export const DashboardPage: React.FC<DashboardPageProps> = ({ userData }) => {
+export function DashboardPage({ data, activeSemester, onSelectSemester }: DashboardPageProps) {
   const navigate = useNavigate();
-  const semesters = Object.entries(userData?.semesters || {}).sort(([a], [b]) => Number(a) - Number(b));
-  const cgpa = calculateCGPA(semesters.map(([_, s]) => ({ sgpa: s.sgpa, subjects: s.subjects || [] })));
-  const currentSemesterId = userData?.settings?.lastOpenedSubject || '1';
-  
-  const currentSemester = userData?.semesters?.[currentSemesterId];
-  const activeSgpa = currentSemester?.sgpa || 0;
+  const { cgpa, totalCredits, countedSemesters } = calculateCGPA(data.semesters);
+  const activeSem = data.semesters[activeSemester];
+  const activeSGPA = calculateSGPA(activeSem?.subjects || []);
+  const targetCGPA = data.settings?.target_cgpa ?? 9.0;
+
+  const handleOpenSemester = (semKey: string) => {
+    onSelectSemester(semKey);
+    navigate('/sgpa');
+  };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
-      {/* Header */}
-      <motion.div
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="mb-6 sm:mb-8"
-      >
-        <h1 className="text-2xl sm:text-3xl font-bold text-foreground mb-2">
-          📊 Dashboard
-        </h1>
-        <p className="text-secondary">Your academic progress at a glance</p>
-      </motion.div>
-
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 mb-8">
-        {/* CGPA Card */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ delay: 0.1 }}
-          className="glass-dark rounded-xl p-6"
-        >
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <p className="text-sm text-secondary mb-1">Overall CGPA</p>
-              <p className="text-3xl font-bold text-foreground">
-                {cgpa.toFixed(2)}
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
-              📈
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Semesters Card */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ delay: 0.15 }}
-          className="glass-dark rounded-xl p-6"
-        >
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <p className="text-sm text-secondary mb-1">Semesters</p>
-              <p className="text-3xl font-bold text-foreground">
-                {semesters.length}
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
-              📚
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Active Semester SGPA Card */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ delay: 0.2 }}
-          className="glass-dark rounded-xl p-6 col-span-2 sm:col-span-1"
-        >
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <p className="text-sm text-secondary mb-1">Active Semester SGPA</p>
-              <p className="text-2xl font-bold text-foreground">
-                {activeSgpa.toFixed(2)}
-              </p>
-              <p className="text-xs text-gray-500 dark:text-gray-400">Sem {currentSemesterId}</p>
-            </div>
-            <div className="w-12 h-12 rounded-full bg-purple-100 dark:bg-purple-900/30 flex items-center justify-center">
-              🎯
-            </div>
-          </div>
-        </motion.div>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          Academic performance overview across all semesters
+        </p>
       </div>
 
-      {/* Quick Actions */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8"
-      >
-        <Link
-          to="/sgpa"
-          className="glass-dark rounded-xl p-5 hover:shadow-lg transition flex items-center gap-4"
-        >
-          <div className="w-12 h-12 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
-            ✏️
+      {/* Stat Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="glass-card p-5 space-y-2">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+            <span className="text-xs font-semibold uppercase tracking-wider">Current CGPA</span>
+            <TrendingUp className="w-4 h-4 text-purple-400" />
           </div>
-          <div>
-            <h3 className="font-semibold text-foreground">Semester SGPA</h3>
-            <p className="text-sm text-secondary">Calculate semester grades</p>
+          <div className="text-3xl font-extrabold bg-gradient-to-r from-purple-400 to-cyan-400 bg-clip-text text-transparent">
+            {cgpa !== null ? cgpa.toFixed(2) : '--'}
           </div>
-        </Link>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {totalCredits} total credits
+          </p>
+        </div>
 
-        <Link
-          to="/planning"
-          className="glass-dark rounded-xl p-5 hover:shadow-lg transition flex items-center gap-4"
-        >
-          <div className="w-12 h-12 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
-            🎯
+        <div className="glass-card p-5 space-y-2">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+            <span className="text-xs font-semibold uppercase tracking-wider">Semesters</span>
+            <BookOpen className="w-4 h-4 text-cyan-400" />
           </div>
-          <div>
-            <h3 className="font-semibold text-foreground">Planning</h3>
-            <p className="text-sm text-secondary">Plan your target grades</p>
+          <div className="text-3xl font-extrabold text-cyan-500 dark:text-cyan-400">
+            {countedSemesters}
+            <span className="text-base font-medium text-slate-400"> / 8</span>
           </div>
-        </Link>
+          <p className="text-xs text-slate-500 dark:text-slate-400">With recorded SGPA</p>
+        </div>
 
-        <Link
-          to="/settings"
-          className="glass-dark rounded-xl p-5 hover:shadow-lg transition flex items-center gap-4"
-        >
-          <div className="w-12 h-12 rounded-full bg-yellow-100 dark:bg-yellow-900/30 flex items-center justify-center">
-            ⚙️
+        <div className="glass-card p-5 space-y-2">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+            <span className="text-xs font-semibold uppercase tracking-wider">
+              Sem {activeSemester} SGPA
+            </span>
+            <Award className="w-4 h-4 text-emerald-400" />
           </div>
-          <div>
-            <h3 className="font-semibold text-foreground">Settings</h3>
-            <p className="text-sm text-secondary">Customize your experience</p>
+          <div className="text-3xl font-extrabold text-emerald-500 dark:text-emerald-400">
+            {activeSGPA.sgpa !== null
+              ? activeSGPA.sgpa.toFixed(2)
+              : activeSem?.sgpa != null
+              ? Number(activeSem.sgpa).toFixed(2)
+              : '--'}
           </div>
-        </Link>
-      </motion.div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {activeSem?.subjects?.length || 0} subjects
+          </p>
+        </div>
 
-      {/* Recent Activity / Semesters List */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.3 }}
-        className="glass-dark rounded-xl p-6"
-      >
-        <h2 className="text-xl font-semibold text-foreground mb-4">
-          Your Semesters
-        </h2>
-        
-        {semesters.length === 0 ? (
-          <div className="text-center py-8">
-            <div className="text-4xl mb-4">📚</div>
-            <p className="text-secondary mb-4">No semesters yet</p>
-            <Link
-              to="/sgpa"
-              className="inline-block px-4 py-2 bg-primary text-white rounded-lg hover:opacity-90 transition"
-            >
-              Add subjects
-            </Link>
+        <div className="glass-card p-5 space-y-2">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+            <span className="text-xs font-semibold uppercase tracking-wider">Target CGPA</span>
+            <Target className="w-4 h-4 text-amber-400" />
           </div>
-        ) : (
-          <div className="space-y-3">
-            <AnimatePresence>
-              {semesters.map(([semId, semData], index) => {
-                const subjectCount = semData.subjects?.length || 0;
-                const isActive = semId === currentSemesterId;
-                
-                return (
-                  <motion.div
-                    key={semId}
-                    initial={{ opacity: 0, x: -20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ delay: index * 0.05 }}
-                    onClick={() => {
-                      if (userData?.settings) {
-                        userData.settings.lastOpenedSubject = semId;
-                      }
-                      navigate('/sgpa');
-                    }}
-                    className={`p-4 rounded-lg cursor-pointer transition ${
-                      isActive ? 'bg-primary/10 border border-primary/20' : 'bg-white/5 hover:bg-white/10'
-                    }`}
-                  >
-                    <div className="flex justify-between items-center">
-                      <div>
-                        <h3 className="font-medium text-foreground">Semester {semId}</h3>
-                        <p className="text-sm text-secondary">{subjectCount} subjects</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="font-semibold text-foreground">{semData.sgpa.toFixed(2)}</p>
-                        <p className="text-sm text-secondary">SGPA</p>
-                      </div>
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </AnimatePresence>
+          <div className="text-3xl font-extrabold text-amber-500 dark:text-amber-400">
+            {targetCGPA.toFixed(2)}
           </div>
-        )}
-      </motion.div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {cgpa !== null
+              ? cgpa >= targetCGPA
+                ? 'On target'
+                : `${(targetCGPA - cgpa).toFixed(2)} gap`
+              : 'Set in Settings'}
+          </p>
+        </div>
+      </div>
+
+      {/* Semesters Overview */}
+      <div className="glass-card p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold text-base">Semesters Overview</h2>
+          <button
+            onClick={() => navigate('/cgpa')}
+            className="text-xs font-semibold text-cyan-500 hover:text-cyan-400 transition-colors"
+          >
+            Edit all SGPAs →
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {Array.from({ length: 8 }, (_, i) => String(i + 1)).map((semKey) => {
+            const sem = data.semesters[semKey];
+            const subjectsCount = sem?.subjects?.length || 0;
+            const sgpaVal = sem?.sgpa;
+            const isActive = semKey === activeSemester;
+
+            return (
+              <button
+                key={semKey}
+                onClick={() => handleOpenSemester(semKey)}
+                className={cn(
+                  'glass-panel p-4 text-left flex items-center justify-between hover:border-cyan-500/50 transition-all group',
+                  isActive && 'ring-2 ring-purple-500/60 border-purple-500/40'
+                )}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-sm">Sem {semKey}</span>
+                    {isActive && (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-lg font-bold text-emerald-500 dark:text-emerald-400">
+                    {sgpaVal !== undefined && sgpaVal !== null ? Number(sgpaVal).toFixed(2) : '--'}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    {subjectsCount} {subjectsCount === 1 ? 'subject' : 'subjects'}
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
-};
+}

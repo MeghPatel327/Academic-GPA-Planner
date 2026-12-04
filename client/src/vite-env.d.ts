@@ -1,34 +1,24 @@
 /// <reference types="vite/client" />
 
-declare module 'firebase/auth' {
-  export interface User {
-    uid: string;
-    email: string | null;
-    displayName: string | null;
-    [key: string]: any;
-  }
-  export const auth: any;
-  export function getAuth(app?: any): any;
-  export function onAuthStateChanged(auth: any, callback: (user: any) => void): () => void;
-  export function signInWithPopup(auth: any, provider: any): Promise<any>;
-  export function signInWithRedirect(auth: any, provider: any): Promise<void>;
-  export function getRedirectResult(auth: any): Promise<any>;
-  export function signOut(auth: any): Promise<void>;
-  export class GoogleAuthProvider {
-    constructor();
-  }
+interface ImportMetaEnv {
+  readonly VITE_FIREBASE_API_KEY?: string;
+  readonly VITE_FIREBASE_AUTH_DOMAIN?: string;
+  readonly VITE_FIREBASE_PROJECT_ID?: string;
+  readonly VITE_FIREBASE_STORAGE_BUCKET?: string;
+  readonly VITE_FIREBASE_MESSAGING_SENDER_ID?: string;
+  readonly VITE_FIREBASE_APP_ID?: string;
+  readonly NEXT_PUBLIC_FIREBASE_API_KEY?: string;
+  readonly NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?: string;
+  readonly NEXT_PUBLIC_FIREBASE_PROJECT_ID?: string;
+  readonly NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET?: string;
+  readonly NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID?: string;
+  readonly NEXT_PUBLIC_FIREBASE_APP_ID?: string;
+  readonly VITE_GEMINI_BASE_URL?: string;
+  readonly VITE_GEMINI_API_KEY?: string;
+  readonly GEMINI_BASE_URL?: string;
+  readonly GEMINI_API_KEY?: string;
 }
 
-declare module 'firebase/firestore' {
-  export function getFirestore(app?: any): any;
-  export function doc(db: any, ...pathSegments: string[]): any;
-  export function getDoc(ref: any): Promise<any>;
-  export function setDoc(ref: any, data: any, options?: any): Promise<void>;
-  export function onSnapshot(ref: any, callback: (doc: any) => void, onError?: (error: any) => void): () => void;
-  export namespace FirebaseFirestore {
-    export interface Timestamp {
-      seconds: number;
-      nanoseconds: number;
-    }
-  }
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
 }

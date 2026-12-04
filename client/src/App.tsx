@@ -1,12 +1,11 @@
-/**
- * Academic GPA Planner - Main App Component
- * 2-Color Glassmorphic UI (Black Dark / White Light)
- * Custom Username-Password Authentication backed by Firebase Firestore
- */
-
-import React, { useEffect, useState } from 'react';
-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { UserProfile } from './types';
+import { getCurrentSession, clearSession } from './utils/auth';
 import { useUserData } from './hooks/useUserData';
+import { ThemeProvider } from './components/ThemeProvider';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LoadingSpinner } from './components/LoadingSpinner';
 import { Navbar } from './components/Navbar';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -14,144 +13,123 @@ import { CGPAPage } from './pages/CGPAPage';
 import { SGPAOverviewPage } from './pages/SGPAOverviewPage';
 import { PlanningPage } from './pages/PlanningPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { SubjectEditor } from './pages/SubjectEditor';
-import { LoadingSpinner } from './components/LoadingSpinner';
-import { ThemeProvider } from './components/ThemeProvider';
-import { ErrorBoundary } from './components/ErrorBoundary';
-import { getActiveSession, clearAuthSession, AuthSession } from './utils/userAuth';
 
-function App() {
-  const [session, setSession] = useState<AuthSession | null>(() => getActiveSession());
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    const saved = localStorage.getItem('theme') as 'dark' | 'light' | null;
-    return saved || 'dark';
-  });
-
+function AuthenticatedApp({
+  user,
+  onLogout,
+}: {
+  user: UserProfile;
+  onLogout: () => void;
+}) {
   const {
-    userData,
-    loading: dataLoading,
+    data,
+    loading,
+    saving,
+    updateSemesterSGPA,
+    updateSemesterSubjects,
     updateSubjectMarks,
-    addSubject,
-    deleteSubject,
-    addSemester,
-    deleteSemester,
-    updateSemesterSgpa,
     updateSettings,
-    exportData,
-    importData,
-    resetData,
-  } = useUserData(session?.username);
+    clearAllData,
+  } = useUserData(user);
 
-  const navigate = useNavigate();
+  const activeSemester = data.settings?.last_selected_semester || '1';
 
-  const handleLoginSuccess = (userSession: AuthSession) => {
-    setSession(userSession);
-    navigate('/dashboard');
+  const handleSelectSemester = (sem: string) => {
+    updateSettings({ last_selected_semester: sem });
   };
-
-  const handleSignOut = () => {
-    clearAuthSession();
-    setSession(null);
-    navigate('/login');
-  };
-
-  const activeSemesterId = userData?.settings?.lastOpenedSubject || '1';
 
   return (
-    <ThemeProvider theme={theme} onThemeChange={setTheme}>
-      <ErrorBoundary>
-        <div className="min-h-screen bg-[var(--bg-color)] text-[var(--text-main)] transition-colors duration-250">
-          {!session ? (
-            <LoginPage
-              onLoginSuccess={handleLoginSuccess}
-              currentTheme={theme}
-              onThemeChange={setTheme}
-            />
-          ) : dataLoading ? (
-            <div className="min-h-screen flex items-center justify-center">
-              <LoadingSpinner />
-            </div>
-          ) : (
-            <>
-              <Navbar
-                currentTheme={theme}
-                onThemeChange={setTheme}
-                username={session.username}
-                displayName={session.displayName}
-                onSignOut={handleSignOut}
-                semesters={userData.semesters}
-                activeSemester={activeSemesterId}
-                onSelectSemester={(semId) => updateSettings({ lastOpenedSubject: semId })}
-              />
+    <ThemeProvider mode={data.settings?.appearance_mode || 'Dark'}>
+      <div className="min-h-screen flex flex-col lg:flex-row">
+        <Navbar
+          user={user}
+          activeSemester={activeSemester}
+          onSemesterChange={handleSelectSemester}
+          onLogout={onLogout}
+          saving={saving}
+        />
 
-              <main className="pb-12">
-                <Routes>
-                  <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                  <Route path="/dashboard" element={<DashboardPage userData={userData} />} />
-                  <Route
-                    path="/cgpa"
-                    element={
-                      <CGPAPage
-                        userData={userData}
-                        onUpdateSgpa={updateSemesterSgpa}
-                        onAddSemester={addSemester}
-                        onDeleteSemester={deleteSemester}
-                      />
-                    }
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {loading ? (
+            <LoadingSpinner label="Syncing academic profile..." />
+          ) : (
+            <Routes>
+              <Route
+                path="/dashboard"
+                element={
+                  <DashboardPage
+                    data={data}
+                    activeSemester={activeSemester}
+                    onSelectSemester={handleSelectSemester}
                   />
-                  <Route
-                    path="/sgpa"
-                    element={
-                      <SGPAOverviewPage
-                        userData={userData}
-                        onUpdateMarks={updateSubjectMarks}
-                        onAddSubject={addSubject}
-                        onDeleteSubject={deleteSubject}
-                        onSelectSemester={(semId) => updateSettings({ lastOpenedSubject: semId })}
-                        onAddSemester={addSemester}
-                      />
-                    }
+                }
+              />
+              <Route
+                path="/cgpa"
+                element={
+                  <CGPAPage
+                    data={data}
+                    activeSemester={activeSemester}
+                    onSelectSemester={handleSelectSemester}
+                    onUpdateSGPA={updateSemesterSGPA}
                   />
-                  <Route
-                    path="/planning"
-                    element={
-                      <PlanningPage
-                        userData={userData}
-                        onUpdateMarks={updateSubjectMarks}
-                      />
-                    }
+                }
+              />
+              <Route
+                path="/sgpa"
+                element={
+                  <SGPAOverviewPage
+                    data={data}
+                    activeSemester={activeSemester}
+                    onUpdateSubjects={updateSemesterSubjects}
+                    onUpdateMarks={updateSubjectMarks}
                   />
-                  <Route
-                    path="/settings"
-                    element={
-                      <SettingsPage
-                        userData={userData}
-                        onUpdateSettings={updateSettings}
-                        onExportData={exportData}
-                        onImportData={importData}
-                        onResetData={resetData}
-                        onSignOut={handleSignOut}
-                      />
-                    }
+                }
+              />
+              <Route
+                path="/planning"
+                element={<PlanningPage data={data} activeSemester={activeSemester} />}
+              />
+              <Route
+                path="/settings"
+                element={
+                  <SettingsPage
+                    user={user}
+                    data={data}
+                    onUpdateSettings={updateSettings}
+                    onClearAll={clearAllData}
                   />
-                  <Route
-                    path="/subjects/editor"
-                    element={
-                      <SubjectEditor
-                        userData={userData}
-                        onAddSubject={addSubject}
-                        onDeleteSubject={deleteSubject}
-                      />
-                    }
-                  />
-                  <Route path="*" element={<Navigate to="/dashboard" replace />} />
-                </Routes>
-              </main>
-            </>
+                }
+              />
+              <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            </Routes>
           )}
-        </div>
-      </ErrorBoundary>
+        </main>
+      </div>
     </ThemeProvider>
+  );
+}
+
+export function App() {
+  const [user, setUser] = useState<UserProfile | null>(() => getCurrentSession());
+
+  const handleLogout = () => {
+    clearSession();
+    setUser(null);
+  };
+
+  return (
+    <ErrorBoundary>
+      <BrowserRouter>
+        {!user ? (
+          <ThemeProvider mode="Dark">
+            <LoginPage onLogin={setUser} />
+          </ThemeProvider>
+        ) : (
+          <AuthenticatedApp user={user} onLogout={handleLogout} />
+        )}
+      </BrowserRouter>
+    </ErrorBoundary>
   );
 }
 

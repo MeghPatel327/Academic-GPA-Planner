@@ -1,47 +1,41 @@
-/**
- * Theme Provider Component
- * Handles dark/light theme switching with localStorage persistence
- */
-
 import React, { createContext, useContext, useEffect } from 'react';
 
-interface ThemeProviderProps {
-  theme: 'dark' | 'light';
-  onThemeChange: (theme: 'dark' | 'light') => void;
-  children: React.ReactNode;
+type ThemeMode = 'Dark' | 'Light' | 'System';
+
+interface ThemeContextValue {
+  mode: ThemeMode;
 }
 
-const ThemeContext = createContext<{
-  theme: 'dark' | 'light';
-  toggleTheme: () => void;
-} | null>(null);
+const ThemeContext = createContext<ThemeContextValue>({ mode: 'Dark' });
 
-export const ThemeProvider: React.FC<ThemeProviderProps> = ({
-  theme,
-  onThemeChange,
+export function useTheme() {
+  return useContext(ThemeContext);
+}
+
+export function ThemeProvider({
+  mode = 'Dark',
   children,
-}) => {
-  const toggleTheme = () => {
-    const newTheme = theme === 'dark' ? 'light' : 'dark';
-    onThemeChange(newTheme);
-    localStorage.setItem('theme', newTheme);
-  };
-
+}: {
+  mode?: ThemeMode;
+  children: React.ReactNode;
+}) {
   useEffect(() => {
-    document.documentElement.className = theme;
-  }, [theme]);
+    const root = document.documentElement;
+    const apply = (isDark: boolean) => {
+      if (isDark) root.classList.add('dark');
+      else root.classList.remove('dark');
+    };
 
-  return (
-    <ThemeContext.Provider value={{ theme, toggleTheme }}>
-      {children}
-    </ThemeContext.Provider>
-  );
-};
+    if (mode === 'System') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      apply(mq.matches);
+      const handler = (e: MediaQueryListEvent) => apply(e.matches);
+      mq.addEventListener('change', handler);
+      return () => mq.removeEventListener('change', handler);
+    }
 
-export const useTheme = () => {
-  const context = useContext(ThemeContext);
-  if (!context) {
-    throw new Error('useTheme must be used within a ThemeProvider');
-  }
-  return context;
-};
+    apply(mode === 'Dark');
+  }, [mode]);
+
+  return <ThemeContext.Provider value={{ mode }}>{children}</ThemeContext.Provider>;
+}

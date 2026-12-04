@@ -1,213 +1,236 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Link } from 'react-router-dom';
-import type { UserData, Subject } from '../types';
+import { useState } from 'react';
+import { X, Plus, Trash2, Save } from 'lucide-react';
+import { Subject } from '../types';
 
 interface SubjectEditorProps {
-  userData?: UserData;
-  onAddSubject?: (semId: string, subject: Omit<Subject, 'id'>) => void;
-  onDeleteSubject?: (semId: string, subjectId: string) => void;
+  semester: string;
+  subjects: Subject[];
+  onSave: (subjects: Subject[]) => void;
+  onClose: () => void;
 }
 
-export const SubjectEditor: React.FC<SubjectEditorProps> = ({
-  userData,
-  onAddSubject,
-  onDeleteSubject,
-}) => {
-  const activeSemester = userData?.settings?.lastOpenedSubject || '1';
-  const subjects: Subject[] = userData?.semesters?.[activeSemester]?.subjects || [];
+function createEmptySubject(): Subject {
+  return {
+    id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: '',
+    credits: 4,
+    total_marks: 100,
+    is_practical: false,
+    ia_max: 25,
+    mid_max: 25,
+    end_max: 100,
+    ia: '',
+    mid: '',
+    end: '',
+  };
+}
 
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [name, setName] = useState('');
-  const [credits, setCredits] = useState('4');
-  const [type, setType] = useState<'theory' | 'practical'>('theory');
+export function SubjectEditor({ semester, subjects, onSave, onClose }: SubjectEditorProps) {
+  const [rows, setRows] = useState<Subject[]>(() =>
+    subjects.length > 0 ? subjects.map((s) => ({ ...s })) : [createEmptySubject()]
+  );
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !onAddSubject) return;
+  const updateRow = (id: string, patch: Partial<Subject>) => {
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const next = { ...r, ...patch };
+        if (patch.is_practical !== undefined) {
+          if (patch.is_practical) {
+            next.ia_max = 50;
+            next.mid_max = 0;
+            next.end_max = 50;
+            next.mid = '';
+          } else {
+            next.ia_max = 25;
+            next.mid_max = 25;
+            next.end_max = 100;
+          }
+        }
+        return next;
+      })
+    );
+  };
 
-    const isPractical = type === 'practical';
-    onAddSubject(activeSemester, {
-      name: name.trim(),
-      credits: parseInt(credits) || 4,
-      is_practical: isPractical,
-      total_marks: isPractical ? 50 : 100,
-      ia_max: isPractical ? 15 : 20,
-      mid_max: isPractical ? 0 : 30,
-      end_max: isPractical ? 35 : 50,
-      ia: '0',
-      mid: '0',
-      end: '0',
-      finalized: false,
-    });
+  const handleAdd = () => {
+    setRows((prev) => [...prev, createEmptySubject()]);
+  };
 
-    setName('');
-    setCredits('4');
-    setShowAddForm(false);
+  const handleRemove = (id: string) => {
+    setRows((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const handleSave = () => {
+    const cleaned = rows.filter((r) => r.name.trim() !== '');
+    onSave(cleaned);
+    onClose();
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-foreground mb-1 flex items-center gap-2">
-            <span>📚</span> Subject Manager (Semester {activeSemester})
-          </h1>
-          <p className="text-secondary text-sm">
-            Add, configure credits, and remove subjects for Semester {activeSemester}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Link
-            to="/sgpa"
-            className="px-4 py-2 glass hover:bg-white/10 text-foreground rounded-xl transition text-sm font-medium"
-          >
-            ← Back to Calculator
-          </Link>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+      <div className="glass-card w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-bold">Edit Subjects — Semester {semester}</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Configure subject credits, type (Theory/Practical), and max marks.
+            </p>
+          </div>
           <button
-            onClick={() => setShowAddForm(true)}
-            className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl shadow-lg shadow-purple-600/20 transition text-sm font-semibold flex items-center gap-1.5"
+            onClick={onClose}
+            className="p-2 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-800/60"
           >
-            <span>+</span> Add Subject
+            <X className="w-5 h-5" />
           </button>
         </div>
-      </div>
 
-      {/* Subjects List */}
-      <div className="glass-dark rounded-2xl p-6 border border-white/10 shadow-xl">
-        {subjects.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="text-4xl mb-3">📝</div>
-            <h3 className="text-lg font-semibold text-foreground">No subjects found</h3>
-            <p className="text-secondary text-sm mb-4">
-              Add your first subject to start calculating your GPA.
-            </p>
-            <button
-              onClick={() => setShowAddForm(true)}
-              className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-sm font-medium"
-            >
-              + Add Subject
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {subjects.map((subject, index) => {
-              const sId = subject.id || String(index);
-              return (
-                <div
-                  key={sId}
-                  className="glass rounded-xl p-5 border border-white/10 flex items-center justify-between hover:border-purple-500/40 transition group"
-                >
-                  <div className="space-y-1">
-                    <h3 className="font-bold text-foreground text-base">{subject.name}</h3>
-                    <div className="flex items-center gap-2 text-xs text-secondary">
-                      <span className="font-semibold text-purple-300">
-                        {subject.credits} Credits
-                      </span>
-                      <span>•</span>
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                          subject.is_practical
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-blue-500/20 text-blue-300'
-                        }`}
-                      >
-                        {subject.is_practical ? 'Practical' : 'Theory'}
-                      </span>
-                      <span>•</span>
-                      <span>Max: {subject.total_marks} Marks</span>
-                    </div>
-                  </div>
-
-                  {onDeleteSubject && (
-                    <button
-                      onClick={() => onDeleteSubject(activeSemester, sId)}
-                      className="p-2 text-gray-400 hover:text-red-400 rounded-lg hover:bg-red-500/10 transition"
-                      title="Delete Subject"
-                    >
-                      🗑️
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Add Modal */}
-      <AnimatePresence>
-        {showAddForm && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="glass-dark border border-white/20 rounded-2xl p-6 w-full max-w-md shadow-2xl"
-            >
-              <h2 className="text-xl font-bold text-foreground mb-4">Add New Subject</h2>
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-secondary mb-1">Subject Name</label>
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-3">
+          {rows.length === 0 ? (
+            <div className="text-center py-8 text-sm text-slate-400">
+              No subjects. Click "Add Subject" below.
+            </div>
+          ) : (
+            rows.map((row) => (
+              <div
+                key={row.id}
+                className="glass-panel p-3.5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+              >
+                <div className="sm:col-span-3 space-y-1">
+                  <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Subject Name
+                  </label>
                   <input
                     type="text"
-                    required
-                    placeholder="e.g. Distributed Systems"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl glass border border-white/10 text-foreground focus:outline-none focus:border-purple-400"
+                    placeholder="e.g. Data Structures"
+                    value={row.name}
+                    onChange={(e) => updateRow(row.id, { name: e.target.value })}
+                    className="w-full glass-input"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-secondary mb-1">Credits</label>
-                    <select
-                      value={credits}
-                      onChange={(e) => setCredits(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl glass border border-white/10 text-foreground bg-gray-900 focus:outline-none focus:border-purple-400"
-                    >
-                      <option value="4">4 Credits (Core)</option>
-                      <option value="3">3 Credits</option>
-                      <option value="2">2 Credits (Lab)</option>
-                      <option value="1">1 Credit</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-secondary mb-1">Type</label>
-                    <select
-                      value={type}
-                      onChange={(e) => setType(e.target.value as 'theory' | 'practical')}
-                      className="w-full px-3 py-2 rounded-xl glass border border-white/10 text-foreground bg-gray-900 focus:outline-none focus:border-purple-400"
-                    >
-                      <option value="theory">Theory (100 M)</option>
-                      <option value="practical">Practical (50 M)</option>
-                    </select>
-                  </div>
+                <div className="sm:col-span-1 space-y-1">
+                  <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Credits
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="10"
+                    value={row.credits}
+                    onChange={(e) =>
+                      updateRow(row.id, { credits: Math.max(0, parseInt(e.target.value || '0', 10)) })
+                    }
+                    className="w-full glass-input text-center"
+                  />
                 </div>
 
-                <div className="flex gap-3 pt-3">
+                <div className="sm:col-span-2 flex items-center h-9">
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={row.is_practical}
+                      onChange={(e) => updateRow(row.id, { is_practical: e.target.checked })}
+                      className="w-4 h-4 rounded accent-purple-600"
+                    />
+                    Practical
+                  </label>
+                </div>
+
+                <div className="sm:col-span-1 space-y-1">
+                  <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    IA Max
+                  </label>
+                  <input
+                    type="number"
+                    value={row.ia_max}
+                    onChange={(e) => updateRow(row.id, { ia_max: Number(e.target.value) || 0 })}
+                    className="w-full glass-input text-center"
+                  />
+                </div>
+
+                <div className="sm:col-span-1 space-y-1">
+                  <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Mid Max
+                  </label>
+                  <input
+                    type="number"
+                    disabled={row.is_practical}
+                    value={row.is_practical ? '' : row.mid_max}
+                    placeholder="--"
+                    onChange={(e) => updateRow(row.id, { mid_max: Number(e.target.value) || 0 })}
+                    className="w-full glass-input text-center disabled:opacity-40"
+                  />
+                </div>
+
+                <div className="sm:col-span-1 space-y-1">
+                  <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    End Max
+                  </label>
+                  <input
+                    type="number"
+                    value={row.end_max}
+                    onChange={(e) => updateRow(row.id, { end_max: Number(e.target.value) || 0 })}
+                    className="w-full glass-input text-center"
+                  />
+                </div>
+
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Total Max
+                  </label>
+                  <input
+                    type="number"
+                    value={row.total_marks}
+                    onChange={(e) =>
+                      updateRow(row.id, { total_marks: Number(e.target.value) || 100 })
+                    }
+                    className="w-full glass-input text-center"
+                  />
+                </div>
+
+                <div className="sm:col-span-1 flex justify-end">
                   <button
-                    type="button"
-                    onClick={() => setShowAddForm(false)}
-                    className="flex-1 py-2 rounded-xl glass text-secondary hover:text-foreground"
+                    onClick={() => handleRemove(row.id)}
+                    className="p-2 rounded-lg text-rose-500 hover:bg-rose-500/15 transition-colors"
+                    title="Delete subject"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold shadow-lg shadow-purple-600/25"
-                  >
-                    Save Subject
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
-              </form>
-            </motion.div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+          <button
+            onClick={handleAdd}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl glass-panel hover:bg-slate-200/70 dark:hover:bg-slate-800/80 text-sm font-semibold transition-colors"
+          >
+            <Plus className="w-4 h-4 text-cyan-400" />
+            Add Subject
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-500 hover:bg-slate-200/50 dark:hover:bg-slate-800/50 transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleSave}
+              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-cyan-600 hover:from-purple-500 hover:to-cyan-500 text-white text-sm font-semibold shadow-md shadow-purple-500/20 transition-all"
+            >
+              <Save className="w-4 h-4" />
+              Save & Close
+            </button>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      </div>
     </div>
   );
-};
+}
